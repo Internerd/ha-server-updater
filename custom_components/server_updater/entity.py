@@ -81,6 +81,20 @@ def container_device_id(entry: ConfigEntry, name: str) -> str:
 _HAS_VIA_DEVICE_ID = "via_device_id" in getattr(DeviceInfo, "__dataclass_fields__", {})
 
 
+def _async_get_server_device(hass: HomeAssistant, entry: ConfigEntry) -> dr.DeviceEntry | None:
+    """Return the server device of `entry`.
+
+    async_get_device is deprecated and stops working with Home Assistant 2027.8;
+    newer versions look a device up per config entry with
+    async_get_device_by_identifier.
+    """
+    registry = dr.async_get(hass)
+    identifier = (DOMAIN, entry.entry_id)
+    if hasattr(registry, "async_get_device_by_identifier"):
+        return registry.async_get_device_by_identifier(identifier, entry.entry_id)
+    return registry.async_get_device(identifiers={identifier})
+
+
 def container_device_info(
     hass: HomeAssistant, entry: ConfigEntry, name: str, image_ref: str | None
 ) -> DeviceInfo:
@@ -91,7 +105,7 @@ def container_device_info(
         "model": image_ref,
     }
     if _HAS_VIA_DEVICE_ID:
-        server = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, entry.entry_id)})
+        server = _async_get_server_device(hass, entry)
         if server is not None:
             info["via_device_id"] = server.id
     else:

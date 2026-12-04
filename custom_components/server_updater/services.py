@@ -94,13 +94,27 @@ def _resolve_entry_ids(hass: HomeAssistant, device_ids: list[str] | None) -> lis
     entry_ids: list[str] = []
     for device_id in device_ids:
         device = registry.async_get(device_id)
-        matches = [e for e in device.config_entries if e in loaded] if device else []
+        matches = [e for e in _device_entry_ids(device) if e in loaded] if device else []
         if not matches:
             raise ServiceValidationError(
                 f"Gerät {device_id} gehört zu keinem geladenen Server von Server Updater"
             )
         entry_ids.extend(e for e in matches if e not in entry_ids)
     return entry_ids
+
+
+def _device_entry_ids(device: dr.DeviceEntry) -> set[str]:
+    """Return the config entries a device belongs to.
+
+    In newer Home Assistant versions a device belongs to exactly one config entry
+    (config_entry_id); device.config_entries is deprecated and goes away with
+    2027.10. Older versions only know config_entries.
+    """
+    if getattr(device, "is_composite_device", False):
+        return set(device.config_entries)
+    if (entry_id := getattr(device, "config_entry_id", None)) is not None:
+        return {entry_id}
+    return set(device.config_entries)
 
 
 async def _async_maintain(

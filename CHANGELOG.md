@@ -6,6 +6,18 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-04
+
+### Behoben
+
+- Wartungsaktion: Das ausgewählte Gerät wird in neueren Home-Assistant-Versionen über
+  `config_entry_id` seinem Server zugeordnet statt über das veraltete
+  `device.config_entries` (entfällt mit 2027.10). Ältere Versionen nutzen
+  weiter `config_entries`.
+- Das Server-Gerät für die Container-Verknüpfung wird in neueren Home-Assistant-
+  Versionen mit `async_get_device_by_identifier` gesucht statt mit dem
+  veralteten `async_get_device` (entfällt mit 2027.8).
+
 ## [0.8.0] - 2026-11-04
 
 ### Hinzugefügt
@@ -289,7 +301,8 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 - `button` zum Aktualisieren sowie Aktualisieren + Neustarten
 - HACS-Kompatibilität (`hacs.json`, versioniertes `manifest.json`)
 
-[Unreleased]: https://github.com/Internerd/ha-server-updater/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Internerd/ha-server-updater/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/Internerd/ha-server-updater/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/Internerd/ha-server-updater/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/Internerd/ha-server-updater/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/Internerd/ha-server-updater/compare/v0.7.0...v0.7.1

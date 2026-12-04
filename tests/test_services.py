@@ -9,6 +9,7 @@ from pytest_homeassistant_custom_component.common import async_capture_events
 
 from custom_components.server_updater.const import DOMAIN, EVENT_SERVER_UPDATER
 from custom_components.server_updater.coordinator import split_restartable_services
+from custom_components.server_updater.services import _device_entry_ids
 
 from .conftest import notifications, setup_server
 from .fake_server import FakeContainer, FakeServer
@@ -24,6 +25,20 @@ def test_service_exclusions() -> None:
     ])
     assert safe == ["ssh.service", "cron.service", "pveproxy.service", "pvedaemon.service"]
     assert len(excluded) == 11
+
+
+def test_device_entry_ids() -> None:
+    """Newer HA: single config_entry_id; older HA: config_entries."""
+    from types import SimpleNamespace
+
+    new = SimpleNamespace(config_entry_id="a", is_composite_device=False)
+    assert _device_entry_ids(new) == {"a"}
+    composite = SimpleNamespace(
+        config_entry_id="a", is_composite_device=True, config_entries={"a", "b"}
+    )
+    assert _device_entry_ids(composite) == {"a", "b"}
+    old = SimpleNamespace(config_entries={"a", "b"})
+    assert _device_entry_ids(old) == {"a", "b"}
 
 
 async def test_restart_services_button(hass, servers) -> None:
