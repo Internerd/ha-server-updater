@@ -169,7 +169,7 @@ async def test_maintenance_server_selection_and_reboot_modes(hass, servers) -> N
     assert all(not r["rebooted"] for r in response["servers"])
     assert next(r for r in response["servers"] if r["server"] == "b")["reboot_required"] is True
 
-    with pytest.raises(Exception, match="gehört zu keinem"):
+    with pytest.raises(Exception, match="doesn't belong"):
         await hass.services.async_call(
             DOMAIN, "run_maintenance", {"servers": ["nope"]}, blocking=True
         )
@@ -202,7 +202,7 @@ async def test_maintenance_unreachable_server(hass, servers) -> None:
     response = await hass.services.async_call(
         DOMAIN, "run_maintenance", {}, blocking=True, return_response=True
     )
-    assert "nicht erreichbar" in response["servers"][0]["error"]
+    assert "not reachable" in response["servers"][0]["error"]
 
 
 async def test_update_sets_debian_frontend(hass, servers) -> None:

@@ -94,11 +94,11 @@ async def _async_get_bearer_token(
     client_timeout = aiohttp.ClientTimeout(total=timeout)
     async with session.get(realm, params=params, timeout=client_timeout) as resp:
         if resp.status != 200:
-            raise RegistryError(f"Token-Anfrage an {realm} fehlgeschlagen ({resp.status})")
+            raise RegistryError(f"Token request to {realm} failed ({resp.status})")
         data = await resp.json()
     token = data.get("token") or data.get("access_token")
     if not token:
-        raise RegistryError(f"Keine Zugriffs-Token in Antwort von {realm}")
+        raise RegistryError(f"No access token in the response from {realm}")
     return token
 
 
@@ -111,7 +111,7 @@ async def async_get_remote_digest(
     the reference can't be resolved (private image, unknown host, ...).
     """
     if image.is_pinned_by_digest:
-        raise RegistryError("Image ist bereits über einen Digest fixiert")
+        raise RegistryError("Image is already pinned by digest")
 
     if image.registry == DOCKER_HUB_REGISTRY:
         api_host = DOCKER_HUB_API_HOST
@@ -133,7 +133,7 @@ async def async_get_remote_digest(
     async with session.get(manifest_url, headers=headers, timeout=client_timeout) as resp:
         if resp.status != 200:
             raise RegistryError(
-                f"Manifest-Abfrage für {image.repository}:{image.tag} fehlgeschlagen "
+                f"Manifest request for {image.repository}:{image.tag} failed "
                 f"({resp.status})"
             )
         digest = resp.headers.get("Docker-Content-Digest")
@@ -141,7 +141,7 @@ async def async_get_remote_digest(
         body = await resp.json()
 
     if digest is None:
-        raise RegistryError("Registry hat keinen Docker-Content-Digest-Header geliefert")
+        raise RegistryError("Registry did not send a Docker-Content-Digest header")
 
     return digest, content_type, body
 
@@ -154,18 +154,18 @@ async def _async_discover_auth(
         if resp.status == 200:
             return None, None
         if resp.status != 401:
-            raise RegistryError(f"Registry {api_host} nicht erreichbar ({resp.status})")
+            raise RegistryError(f"Registry {api_host} not reachable ({resp.status})")
         challenge = resp.headers.get("WWW-Authenticate", "")
 
     match = _WWW_AUTHENTICATE_RE.search(challenge)
     if not match:
-        raise RegistryError(f"Konnte Auth-Anforderung von {api_host} nicht auswerten")
+        raise RegistryError(f"Couldn't parse the auth challenge from {api_host}")
     realm = match.group("realm")
     # The realm comes from the registry's response; only follow it over
     # HTTPS so a registry can't point Home Assistant at plain-HTTP (e.g.
     # internal) URLs.
     if not realm.lower().startswith("https://"):
-        raise RegistryError(f"Auth-Endpunkt von {api_host} ist kein HTTPS: {realm}")
+        raise RegistryError(f"Auth endpoint of {api_host} is not HTTPS: {realm}")
     return realm, match.group("service")
 
 
@@ -185,7 +185,7 @@ async def async_check_for_update(
     try:
         remote_digest, content_type, body = await async_get_remote_digest(session, image, timeout)
     except (RegistryError, aiohttp.ClientError, TimeoutError) as err:
-        _LOGGER.debug("Update-Prüfung für %s nicht möglich: %s", image_ref, err)
+        _LOGGER.debug("Couldn't check %s for updates: %s", image_ref, err)
         return None
 
     if local_digest is None:

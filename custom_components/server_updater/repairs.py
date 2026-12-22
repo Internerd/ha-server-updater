@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from .const import DOMAIN
 from .coordinator import ServerUpdaterCoordinator
 from .ssh_client import ServerUpdaterError
+from .texts import async_error_text
 
 
 class RebootRepairFlow(RepairsFlow):
@@ -45,7 +46,7 @@ class RebootRepairFlow(RepairsFlow):
                 await coordinator.async_reboot()
             except ServerUpdaterError as err:
                 return self.async_abort(
-                    reason="reboot_failed", description_placeholders={"error": str(err)}
+                    reason="reboot_failed", description_placeholders={"error": async_error_text(self.hass, err)}
                 )
             return self.async_create_entry(data={})
 

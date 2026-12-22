@@ -90,6 +90,7 @@ async def test_user_flow_rejects_key_swapped_after_confirmation(hass, servers) -
 async def test_user_flow_unreachable(hass, servers) -> None:
     result = await start_user_flow(hass)
     assert result["errors"] == {"base": "cannot_connect"}
+    assert result["description_placeholders"]["error"] == "Timed out connecting to web:22"
 
 
 async def test_user_flow_invalid_auth(hass, servers) -> None:
