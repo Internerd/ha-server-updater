@@ -10,6 +10,12 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 - Die README gibt es jetzt auch auf Englisch (`README.en.md`).
 
+### Sicherheit
+
+- `server_updater.run_maintenance` können nur noch Administratoren direkt
+  ausführen. Bisher konnte jeder Benutzer damit alle Server aktualisieren und
+  neu starten. Automationen funktionieren unverändert.
+
 ## [0.10.1] - 2026-12-26
 
 ### Geändert
