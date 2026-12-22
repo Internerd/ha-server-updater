@@ -10,6 +10,12 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 - Die README gibt es jetzt auch auf Englisch (`README.en.md`).
 
+### Sicherheit
+
+- Weiterleitungen von Container-Registries werden nur noch über HTTPS verfolgt.
+  Bisher konnte eine Registry Home Assistant auf unverschlüsselte, z. B. interne
+  Adressen weiterleiten.
+
 ## [0.10.1] - 2026-12-26
 
 ### Geändert
