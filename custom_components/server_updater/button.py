@@ -6,7 +6,6 @@ import logging
 from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -128,10 +127,7 @@ class RebootButton(ServerUpdaterEntity, ButtonEntity):
         return super().available and not self.coordinator.busy
 
     async def async_press(self) -> None:
-        try:
-            await self.coordinator.async_reboot()
-        except ServerUpdaterError as err:
-            raise HomeAssistantError(str(err)) from err
+        await self.coordinator.async_reboot()
 
 
 class RestartServicesButton(ServerUpdaterEntity, ButtonEntity):
@@ -159,10 +155,7 @@ class RestartServicesButton(ServerUpdaterEntity, ButtonEntity):
         return super().available and not self.coordinator.busy and bool(safe)
 
     async def async_press(self) -> None:
-        try:
-            await self.coordinator.async_restart_services()
-        except ServerUpdaterError as err:
-            raise HomeAssistantError(str(err)) from err
+        await self.coordinator.async_restart_services()
 
 
 class _ServerDockerButton(CoordinatorEntity[ContainerCoordinator], ButtonEntity):
@@ -219,10 +212,7 @@ class PruneImagesButton(_ServerDockerButton):
         return bool(self.coordinator.docker_available) and not self.coordinator.scanning
 
     async def async_press(self) -> None:
-        try:
-            await self.coordinator.async_prune_images()
-        except ServerUpdaterError as err:
-            raise HomeAssistantError(str(err)) from err
+        await self.coordinator.async_prune_images()
 
 
 class RestartContainerButton(ContainerEntity, ButtonEntity):
@@ -250,7 +240,4 @@ class RestartContainerButton(ContainerEntity, ButtonEntity):
         )
 
     async def async_press(self) -> None:
-        try:
-            await self.coordinator.async_container_action(self._container_name, "restart")
-        except ServerUpdaterError as err:
-            raise HomeAssistantError(str(err)) from err
+        await self.coordinator.async_container_action(self._container_name, "restart")

@@ -15,11 +15,14 @@ from dataclasses import dataclass, field
 
 import asyncssh
 
+from homeassistant.exceptions import HomeAssistantError
+
 from .const import (
     APT_FETCH_RETRY_DELAY,
     COMMAND_TIMEOUT,
     CONNECT_TIMEOUT,
     CONTAINER_RESTART_TIMEOUT,
+    DOMAIN,
     NEEDRESTART_TIMEOUT,
     REBOOT_TIMEOUT,
     SERVICE_RESTART_EXCLUDE_PATTERNS,
@@ -40,8 +43,18 @@ def split_restartable_services(services: list[str]) -> tuple[list[str], list[str
     return safe, excluded
 
 
-class ServerUpdaterError(Exception):
-    """Base error for this integration."""
+class ServerUpdaterError(HomeAssistantError):
+    """Base error for this integration, with a translated message.
+
+    key is the message's key under "exceptions" in the translations.
+    """
+
+    def __init__(self, key: str, **placeholders: object) -> None:
+        super().__init__(
+            translation_domain=DOMAIN,
+            translation_key=key,
+            translation_placeholders={k: str(v) for k, v in placeholders.items()},
+        )
 
 
 class ServerConnectionError(ServerUpdaterError):
@@ -111,13 +124,11 @@ async def async_fetch_host_key(host: str, port: int) -> str:
             asyncssh.get_server_host_key(host, int(port)), timeout=CONNECT_TIMEOUT
         )
     except asyncio.TimeoutError as err:
-        raise ServerConnectionError(
-            f"Zeitüberschreitung beim Verbinden mit {host}:{port}"
-        ) from err
+        raise ServerConnectionError("connect_timeout", host=host, port=port) from err
     except (asyncssh.Error, OSError) as err:
-        raise ServerConnectionError(f"Verbindung zu {host} fehlgeschlagen: {err}") from err
+        raise ServerConnectionError("connect_failed", host=host, error=err) from err
     if key is None:
-        raise ServerConnectionError(f"{host} hat keinen Hostschlüssel geliefert")
+        raise ServerConnectionError("no_host_key", host=host)
     return key.export_public_key("openssh").decode().strip()
 
 
@@ -282,18 +293,14 @@ class ServerConnection:
                     )
                 ]
             except asyncssh.KeyImportError as err:
-                raise ServerConnectionError(
-                    f"Ungültiger privater Schlüssel ({err}). Bitte den vollständigen "
-                    "Inhalt der privaten Schlüsseldatei einfügen, inklusive der "
-                    "-----BEGIN...-----/-----END...----- Zeilen."
-                ) from err
+                raise ServerConnectionError("invalid_private_key", error=err) from err
 
         if self._host_key:
             try:
                 pinned = asyncssh.import_public_key(self._host_key)
             except (asyncssh.KeyImportError, ValueError) as err:
                 raise ServerHostKeyError(
-                    f"Gespeicherter Hostschlüssel für {self._host} ist ungültig ({err})"
+                    "invalid_stored_host_key", host=self._host, error=err
                 ) from err
             # Trusted host keys, trusted CA keys, revoked keys.
             known_hosts: object = ([pinned], [], [])
@@ -318,20 +325,16 @@ class ServerConnection:
             )
         except asyncio.TimeoutError as err:
             raise ServerConnectionError(
-                f"Zeitüberschreitung beim Verbinden mit {self._host}:{self._port}"
+                "connect_timeout", host=self._host, port=self._port
             ) from err
         except asyncssh.HostKeyNotVerifiable as err:
-            raise ServerHostKeyError(
-                f"Hostschlüssel von {self._host} stimmt nicht mit dem gespeicherten "
-                "überein. Wurde der Server neu installiert oder hat sich die "
-                "Adresse geändert, bitte die Integration neu konfigurieren."
-            ) from err
+            raise ServerHostKeyError("host_key_mismatch", host=self._host) from err
         except asyncssh.PermissionDenied as err:
             raise ServerAuthError(
-                f"Anmeldung an {self._host} als {self._username} abgelehnt"
+                "login_rejected", host=self._host, username=self._username
             ) from err
         except (asyncssh.Error, OSError) as err:
-            raise ServerConnectionError(f"Verbindung zu {self._host} fehlgeschlagen: {err}") from err
+            raise ServerConnectionError("connect_failed", host=self._host, error=err) from err
 
         server_key = self._conn.get_server_host_key()
         self.server_host_key = (
@@ -357,7 +360,7 @@ class ServerConnection:
         env: dict[str, str] | None = None,
     ) -> asyncssh.SSHCompletedProcess:
         if self._conn is None:
-            raise ServerConnectionError("Nicht verbunden")
+            raise ServerConnectionError("not_connected")
 
         full_command, stdin_data = build_command(
             command,
@@ -372,11 +375,9 @@ class ServerConnection:
                 timeout=timeout,
             )
         except asyncio.TimeoutError as err:
-            raise ServerCommandError(
-                f"Zeitüberschreitung beim Ausführen von '{command}'"
-            ) from err
+            raise ServerCommandError("command_timeout", command=command) from err
         except asyncssh.Error as err:
-            raise ServerCommandError(f"Befehl '{command}' fehlgeschlagen: {err}") from err
+            raise ServerCommandError("command_failed", command=command, error=err) from err
 
     async def async_test_connection(self) -> str:
         """Connect and return the remote OS pretty name, validating sudo if configured."""
@@ -385,10 +386,7 @@ class ServerConnection:
         if self._use_sudo:
             result = await self._run("true", use_sudo=True)
             if result.exit_status != 0:
-                raise ServerConnectionError(
-                    "Sudo-Prüfung fehlgeschlagen. Bitte sudo-Passwort oder "
-                    "NOPASSWD-Konfiguration prüfen."
-                )
+                raise ServerConnectionError("sudo_check_failed")
 
         return os_name
 
@@ -589,7 +587,9 @@ class ServerConnection:
         )
         if result.exit_status != 0:
             raise ServerCommandError(
-                f"systemctl restart fehlgeschlagen: {str(result.stderr).strip()}"
+                "command_failed",
+                command="systemctl restart",
+                error=str(result.stderr).strip(),
             )
 
     async def async_apply_updates(self) -> None:
@@ -622,19 +622,18 @@ class ServerConnection:
         if upgrade.exit_status != 0:
             stderr = str(upgrade.stderr).strip()
             if _is_fetch_failure(stderr):
-                raise ServerCommandError(
-                    "Paketquelle liefert einzelne Pakete nicht aus (vermutlich wird "
-                    "der Mirror gerade synchronisiert), auch nach erneutem "
-                    "apt-get update. Es wurde nichts installiert, bitte später "
-                    f"erneut versuchen. Details: {stderr}"
-                )
-            raise ServerCommandError(f"apt-get dist-upgrade fehlgeschlagen: {stderr}")
+                raise ServerCommandError("package_download_failed", error=stderr)
+            raise ServerCommandError(
+                "command_failed", command="apt-get dist-upgrade", error=stderr
+            )
 
     async def _async_apt_update(self, command: str) -> None:
         update = await self._run(command, use_sudo=True, timeout=COMMAND_TIMEOUT)
         if update.exit_status != 0:
             raise ServerCommandError(
-                f"apt-get update fehlgeschlagen: {str(update.stderr).strip()}"
+                "command_failed",
+                command="apt-get update",
+                error=str(update.stderr).strip(),
             )
 
     async def _async_dist_upgrade(self) -> asyncssh.SSHCompletedProcess:
@@ -690,9 +689,7 @@ class ServerConnection:
         try:
             containers_raw = json.loads(str(inspect_result.stdout or "[]"))
         except json.JSONDecodeError as err:
-            raise ServerCommandError(
-                f"Antwort von 'docker inspect' nicht lesbar: {err}"
-            ) from err
+            raise ServerCommandError("docker_inspect_unreadable", error=err) from err
 
         containers: list[DockerContainerInfo] = []
         image_cache: dict[str, dict] = {}
@@ -777,7 +774,9 @@ class ServerConnection:
         )
         if pull.exit_status != 0:
             raise ServerCommandError(
-                f"docker compose pull fehlgeschlagen: {str(pull.stderr).strip()}"
+                "command_failed",
+                command="docker compose pull",
+                error=str(pull.stderr).strip(),
             )
 
         up = await self._run(
@@ -787,7 +786,9 @@ class ServerConnection:
         )
         if up.exit_status != 0:
             raise ServerCommandError(
-                f"docker compose up fehlgeschlagen: {str(up.stderr).strip()}"
+                "command_failed",
+                command="docker compose up",
+                error=str(up.stderr).strip(),
             )
 
     async def async_container_action(self, action: str, name: str) -> None:
@@ -801,7 +802,9 @@ class ServerConnection:
         )
         if result.exit_status != 0:
             raise ServerCommandError(
-                f"docker {action} {name} fehlgeschlagen: {str(result.stderr).strip()}"
+                "command_failed",
+                command=f"docker {action} {name}",
+                error=str(result.stderr).strip(),
             )
 
     async def async_get_container_states(self) -> dict[str, tuple[str, str]]:
@@ -812,7 +815,9 @@ class ServerConnection:
         )
         if result.exit_status != 0:
             raise ServerCommandError(
-                f"docker ps fehlgeschlagen: {str(result.stderr).strip()}"
+                "command_failed",
+                command="docker ps",
+                error=str(result.stderr).strip(),
             )
         states: dict[str, tuple[str, str]] = {}
         for line in str(result.stdout or "").splitlines():
@@ -831,7 +836,9 @@ class ServerConnection:
         )
         if result.exit_status != 0:
             raise ServerCommandError(
-                f"docker image prune fehlgeschlagen: {str(result.stderr).strip()}"
+                "command_failed",
+                command="docker image prune",
+                error=str(result.stderr).strip(),
             )
         match = re.search(r"Total reclaimed space:\s*(\S+)", str(result.stdout or ""))
         return match.group(1) if match else None

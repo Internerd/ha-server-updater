@@ -174,13 +174,9 @@ class ContainerCoordinator(DataUpdateCoordinator[dict[str, ContainerUpdateStatus
         """Pull and recreate one container via its recorded Docker Compose service."""
         status = self.containers.get(name)
         if status is None:
-            raise ServerUpdaterError(
-                "Container nicht mehr im Inventar bekannt, bitte neu inventarisieren"
-            )
+            raise ServerUpdaterError("container_unknown")
         if not status.compose_installable or not status.compose_service:
-            raise ServerUpdaterError(
-                "Für diesen Container ist keine automatische Aktualisierung möglich"
-            )
+            raise ServerUpdaterError("container_not_updatable")
 
         status.installing = True
         self.async_update_listeners()
@@ -193,7 +189,7 @@ class ContainerCoordinator(DataUpdateCoordinator[dict[str, ContainerUpdateStatus
                     status.compose_working_dir,
                 )
         except ServerUpdaterError as err:
-            async_report(self.hass, self.entry, "container_update", str(err), container=name)
+            async_report(self.hass, self.entry, "container_update", err, container=name)
             raise
         finally:
             status.installing = False
@@ -210,9 +206,7 @@ class ContainerCoordinator(DataUpdateCoordinator[dict[str, ContainerUpdateStatus
         """
         status = self.containers.get(name)
         if status is None:
-            raise ServerUpdaterError(
-                "Container nicht mehr im Inventar bekannt, bitte neu inventarisieren"
-            )
+            raise ServerUpdaterError("container_unknown")
 
         status.operation = action
         self.async_update_listeners()
@@ -222,7 +216,7 @@ class ContainerCoordinator(DataUpdateCoordinator[dict[str, ContainerUpdateStatus
                 await conn.async_container_action(action, name)
                 await self._async_read_states(conn)
         except ServerUpdaterError as err:
-            async_report(self.hass, self.entry, f"container_{action}", str(err), container=name)
+            async_report(self.hass, self.entry, f"container_{action}", err, container=name)
             raise
         finally:
             status.operation = None
@@ -237,7 +231,7 @@ class ContainerCoordinator(DataUpdateCoordinator[dict[str, ContainerUpdateStatus
             async with conn:
                 reclaimed = await conn.async_prune_images()
         except ServerUpdaterError as err:
-            async_report(self.hass, self.entry, "image_prune", str(err))
+            async_report(self.hass, self.entry, "image_prune", err)
             raise
         _LOGGER.info(
             "Docker-Images auf %s aufgeräumt, freigegeben: %s",

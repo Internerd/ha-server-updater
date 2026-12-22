@@ -53,7 +53,7 @@ async def test_reboot_required_file_reason_lists_packages(hass, servers) -> None
     fake.reboot_required_pkgs = [f"pkg{i}" for i in range(12)]
     entry, _ = await setup_server(hass, servers, fake=fake)
     reason = _issue(hass, entry).translation_placeholders["reason"]
-    assert reason.startswith("Pakete: pkg0, pkg1")
+    assert reason.startswith("Packages: pkg0, pkg1")
     assert reason.endswith("(+2)")
 
 
@@ -111,7 +111,7 @@ async def test_repair_flow_aborts_on_failure(hass, hass_client, servers) -> None
     result = await resp.json()
     assert result["type"] == "abort"
     assert result["reason"] == "reboot_failed"
-    assert "Zeitüberschreitung" in result["description_placeholders"]["error"]
+    assert "Timed out" in result["description_placeholders"]["error"]
     # The issue stays, the reboot can be retried.
     assert _issue(hass, entry) is not None
 
@@ -150,7 +150,7 @@ async def test_server_does_not_come_back(hass, servers, freezer) -> None:
 
     failures = _reboot_events(events)
     assert [e["success"] for e in failures] == [False]
-    assert failures[0]["error"] == "Server nach dem Neustart nicht erreichbar"
+    assert failures[0]["error"] == "Server not reachable after the reboot"
     assert f"{DOMAIN}_{entry.entry_id}_reboot" in notifications(hass)
     # Watch stopped: no further checks are scheduled.
     count = len(fake.commands_matching("apt list"))
@@ -170,7 +170,7 @@ async def test_reboot_ignored_is_detected_by_boot_time(hass, servers, freezer) -
         await _advance(hass, freezer, 61)
     failures = _reboot_events(events)
     assert len(failures) == 1
-    assert "Startzeitpunkt unverändert" in failures[0]["error"]
+    assert "Boot time unchanged" in failures[0]["error"]
 
 
 async def test_proxmox_watch_waits_for_autostart_guests(hass, servers, freezer) -> None:
@@ -203,7 +203,7 @@ async def test_proxmox_guest_never_starts(hass, servers, freezer) -> None:
         await _advance(hass, freezer, 61)
     failures = _reboot_events(events)
     assert len(failures) == 1
-    assert failures[0]["error"] == "Gäste mit Autostart laufen nicht: VM 101 (dns)"
+    assert failures[0]["error"] == "Autostart guests are not running: VM 101 (dns)"
 
 
 async def test_update_and_reboot(hass, servers, freezer) -> None:
@@ -233,14 +233,14 @@ async def test_reboot_refused_while_busy(hass, servers) -> None:
     coordinator.busy = True
     coordinator.async_update_listeners()
     assert hass.states.get("button.srv_reboot").state == "unavailable"
-    with pytest.raises(Exception, match="läuft bereits"):
+    with pytest.raises(Exception, match="already running"):
         await coordinator.async_reboot()
 
 
 async def test_reboot_button_raises_on_failure(hass, servers) -> None:
     _, fake = await setup_server(hass, servers)
     fake.reachable = False
-    with pytest.raises(HomeAssistantError, match="Zeitüberschreitung"):
+    with pytest.raises(HomeAssistantError, match="Timed out"):
         await hass.services.async_call(
             "button", "press", {"entity_id": "button.srv_reboot"}, blocking=True
         )

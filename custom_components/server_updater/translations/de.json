@@ -178,5 +178,130 @@
         "always": "Immer"
       }
     }
+  },
+  "exceptions": {
+    "connect_timeout": {
+      "message": "Zeitüberschreitung beim Verbinden mit {host}:{port}"
+    },
+    "connect_failed": {
+      "message": "Verbindung zu {host} fehlgeschlagen: {error}"
+    },
+    "no_host_key": {
+      "message": "{host} hat keinen Hostschlüssel geliefert"
+    },
+    "invalid_private_key": {
+      "message": "Ungültiger privater Schlüssel ({error}). Bitte den vollständigen Inhalt der privaten Schlüsseldatei einfügen, inklusive der -----BEGIN...-----/-----END...----- Zeilen."
+    },
+    "invalid_stored_host_key": {
+      "message": "Gespeicherter Hostschlüssel für {host} ist ungültig ({error})"
+    },
+    "host_key_mismatch": {
+      "message": "Hostschlüssel von {host} stimmt nicht mit dem gespeicherten überein. Wurde der Server neu installiert oder hat sich die Adresse geändert, bitte die Integration neu konfigurieren."
+    },
+    "login_rejected": {
+      "message": "Anmeldung an {host} als {username} abgelehnt"
+    },
+    "not_connected": {
+      "message": "Nicht verbunden"
+    },
+    "command_timeout": {
+      "message": "Zeitüberschreitung beim Ausführen von '{command}'"
+    },
+    "command_failed": {
+      "message": "'{command}' fehlgeschlagen: {error}"
+    },
+    "sudo_check_failed": {
+      "message": "Sudo-Prüfung fehlgeschlagen. Bitte sudo-Passwort oder NOPASSWD-Konfiguration prüfen."
+    },
+    "package_download_failed": {
+      "message": "Paketquelle liefert einzelne Pakete nicht aus (vermutlich wird der Mirror gerade synchronisiert), auch nach erneutem apt-get update. Es wurde nichts installiert, bitte später erneut versuchen. Details: {error}"
+    },
+    "docker_inspect_unreadable": {
+      "message": "Antwort von 'docker inspect' nicht lesbar: {error}"
+    },
+    "server_busy": {
+      "message": "Auf {server} läuft bereits ein Vorgang, bitte später erneut versuchen"
+    },
+    "no_services_to_restart": {
+      "message": "Auf {server} müssen keine Dienste neu gestartet werden"
+    },
+    "only_excluded_services": {
+      "message": "Nur Dienste ausstehend, die nicht automatisch neu gestartet werden (Neustart des Servers nötig): {services}"
+    },
+    "unreachable_after_reboot": {
+      "message": "Server nach dem Neustart nicht erreichbar"
+    },
+    "boot_time_unchanged": {
+      "message": "Startzeitpunkt unverändert, der Server wurde offenbar nicht neu gestartet"
+    },
+    "guests_not_running": {
+      "message": "Gäste mit Autostart laufen nicht: {guests}"
+    },
+    "container_unknown": {
+      "message": "Container nicht mehr im Inventar bekannt, bitte neu inventarisieren"
+    },
+    "container_not_updatable": {
+      "message": "Für diesen Container ist keine automatische Aktualisierung möglich"
+    },
+    "server_unreachable": {
+      "message": "Server nicht erreichbar: {error}"
+    },
+    "maintenance_failed": {
+      "message": "Wartung fehlgeschlagen: {errors}"
+    },
+    "device_without_server": {
+      "message": "Gerät {device_id} gehört zu keinem geladenen Server von Server Updater"
+    },
+    "reboot_reason_kernel": {
+      "message": "Neuer Kernel {newest} installiert, aktiv ist noch {running}"
+    },
+    "reboot_reason_packages": {
+      "message": "Pakete: {packages}"
+    },
+    "reboot_reason_services": {
+      "message": "Dienste mit veralteten Bibliotheken, die nur ein Neustart aktualisiert: {services}"
+    },
+    "container_on_server": {
+      "message": "Container **{container}** auf **{server}**"
+    },
+    "update_failed": {
+      "message": "Paket-Update für {target} fehlgeschlagen:"
+    },
+    "reboot_failed": {
+      "message": "Neustart für {target} fehlgeschlagen:"
+    },
+    "services_restart_failed": {
+      "message": "Neustart der Dienste für {target} fehlgeschlagen:"
+    },
+    "container_update_failed": {
+      "message": "Container-Update für {target} fehlgeschlagen:"
+    },
+    "container_restart_failed": {
+      "message": "Container-Neustart für {target} fehlgeschlagen:"
+    },
+    "container_stop_failed": {
+      "message": "Container stoppen für {target} fehlgeschlagen:"
+    },
+    "container_start_failed": {
+      "message": "Container starten für {target} fehlgeschlagen:"
+    },
+    "image_prune_failed": {
+      "message": "Aufräumen der Docker-Images für {target} fehlgeschlagen:"
+    },
+    "version_unknown": {
+      "message": "installiert"
+    },
+    "version_one_package": {
+      "message": "{version} (+{count} Paket)"
+    },
+    "version_packages": {
+      "message": "{version} (+{count} Pakete)"
+    },
+    "release_notes_title": {
+      "message": "**{count} Paket-Update(s) verfügbar**"
+    },
+    "release_notes_header": {
+      "message": "| Paket | Installiert | Neu |"
+    }
   }
 }
