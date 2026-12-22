@@ -10,6 +10,11 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 - Die README gibt es jetzt auch auf Englisch (`README.en.md`).
 
+### Behoben
+
+- LXC-Container: „Letzter Start“ zeigte den Start des Hosts, und ein erfolgreicher
+  Neustart wurde als fehlgeschlagen gemeldet. Jetzt zählt der Start des Containers.
+
 ## [0.10.1] - 2026-12-26
 
 ### Geändert
