@@ -10,6 +10,11 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 - Die README gibt es jetzt auch auf Englisch (`README.en.md`).
 
+### Behoben
+
+- Raspberry Pi OS und Debian 13: Kernel anderer Varianten (z. B. `rpi-v8` neben dem
+  laufenden `rpi-v7`) lösen keinen dauerhaften Hinweis „Neustart erforderlich“ mehr aus.
+
 ## [0.10.1] - 2026-12-26
 
 ### Geändert
