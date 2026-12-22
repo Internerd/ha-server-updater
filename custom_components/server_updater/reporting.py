@@ -20,28 +20,19 @@ from .const import (
     DOMAIN,
     EVENT_SERVER_UPDATER,
 )
-
-ACTION_LABELS = {
-    "update": "Paket-Update",
-    "reboot": "Neustart",
-    "services_restart": "Neustart der Dienste",
-    "container_update": "Container-Update",
-    "container_restart": "Container-Neustart",
-    "container_stop": "Container stoppen",
-    "container_start": "Container starten",
-    "image_prune": "Aufräumen der Docker-Images",
-}
+from .texts import async_error_text, async_text
 
 
 def async_report(
     hass: HomeAssistant,
     entry: ConfigEntry,
     action: str,
-    error: str | None = None,
+    err: Exception | None = None,
     container: str | None = None,
     **data: Any,
 ) -> None:
     """Fire the outcome event and create/dismiss the failure notification."""
+    error = async_error_text(hass, err) if err else None
     hass.bus.async_fire(
         EVENT_SERVER_UPDATER,
         {
@@ -65,10 +56,14 @@ def async_report(
     if not entry.options.get(CONF_NOTIFY_ON_FAILURE, DEFAULT_NOTIFY_ON_FAILURE):
         return
 
-    target = f"Container **{container}** auf **{entry.title}**" if container else f"**{entry.title}**"
+    target = (
+        async_text(hass, "container_on_server", container=container, server=entry.title)
+        if container
+        else f"**{entry.title}**"
+    )
     persistent_notification.async_create(
         hass,
-        f"{ACTION_LABELS.get(action, action)} für {target} fehlgeschlagen:\n\n{error}",
+        f"{async_text(hass, f'{action}_failed', target=target)}\n\n{error}",
         title="Server Updater",
         notification_id=notification_id,
     )

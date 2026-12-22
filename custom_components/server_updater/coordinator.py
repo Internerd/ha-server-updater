@@ -5,6 +5,7 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -45,8 +46,19 @@ from .ssh_client import (
     UpdateCheckResult,
     split_restartable_services,
 )
+from .texts import async_text
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _translation(err: ServerUpdaterError) -> dict[str, Any]:
+    """Arguments for raising another Home Assistant error with err's message."""
+    return {
+        "translation_domain": err.translation_domain,
+        "translation_key": err.translation_key,
+        "translation_placeholders": err.translation_placeholders,
+    }
+
 
 class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
     """Coordinates polling a single server for update / reboot state."""
@@ -93,7 +105,7 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
         """Pin the host key seen on first contact (entries from before 0.7.0)."""
         if self.entry.data.get(CONF_HOST_KEY):
             return
-        _LOGGER.info("Hostschlüssel von %s wird ab jetzt geprüft", self.entry.title)
+        _LOGGER.info("The host key of %s is checked from now on", self.entry.title)
         self.hass.config_entries.async_update_entry(
             self.entry, data={**self.entry.data, CONF_HOST_KEY: host_key}
         )
@@ -104,9 +116,9 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
                 result = await conn.async_check_updates()
         except (ServerAuthError, ServerHostKeyError) as err:
             # Starts the reauthentication flow (Settings > Devices & services).
-            raise ConfigEntryAuthFailed(str(err)) from err
+            raise ConfigEntryAuthFailed(**_translation(err)) from err
         except ServerUpdaterError as err:
-            raise UpdateFailed(str(err)) from err
+            raise UpdateFailed(**_translation(err)) from err
         self._async_update_reboot_issue(result)
         return result
 
@@ -126,19 +138,26 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
         reasons = []
         if result.kernel_reboot_required:
             reasons.append(
-                f"Neuer Kernel {result.newest_kernel} installiert, "
-                f"aktiv ist noch {result.running_kernel}"
+                async_text(
+                    self.hass,
+                    "reboot_reason_kernel",
+                    newest=result.newest_kernel,
+                    running=result.running_kernel,
+                )
             )
         packages = result.reboot_required_packages
         if packages:
             package_text = ", ".join(packages[:MAX_REBOOT_PACKAGES_IN_ISSUE])
             if len(packages) > MAX_REBOOT_PACKAGES_IN_ISSUE:
                 package_text += f" (+{len(packages) - MAX_REBOOT_PACKAGES_IN_ISSUE})"
-            reasons.append(f"Pakete: {package_text}")
+            reasons.append(
+                async_text(self.hass, "reboot_reason_packages", packages=package_text)
+            )
         if services := result.services_requiring_reboot:
             reasons.append(
-                "Dienste mit veralteten Bibliotheken, die nur ein Neustart "
-                f"aktualisiert: {', '.join(services)}"
+                async_text(
+                    self.hass, "reboot_reason_services", services=", ".join(services)
+                )
             )
 
         self.reboot_issue_placeholders = {
@@ -161,9 +180,7 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
     async def _async_busy(self) -> AsyncIterator[None]:
         """Mark the server busy for one operation; refuse overlapping ones."""
         if self.busy:
-            raise ServerUpdaterError(
-                f"Auf {self.entry.title} läuft bereits ein Vorgang, bitte später erneut versuchen"
-            )
+            raise ServerUpdaterError("server_busy", server=self.entry.title)
         self.busy = True
         self.async_update_listeners()
         try:
@@ -182,8 +199,8 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
                     if reboot:
                         await conn.async_reboot()
             except ServerUpdaterError as err:
-                _LOGGER.error("Update für %s fehlgeschlagen: %s", self.entry.title, err)
-                async_report(self.hass, self.entry, "update", str(err))
+                _LOGGER.error("Update of %s failed: %s", self.entry.title, err)
+                async_report(self.hass, self.entry, "update", err)
                 raise
 
         async_report(self.hass, self.entry, "update", packages=package_count)
@@ -199,11 +216,11 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
                 async with self.build_connection() as conn:
                     await conn.async_reboot()
             except ServerUpdaterError as err:
-                _LOGGER.error("Neustart von %s fehlgeschlagen: %s", self.entry.title, err)
-                async_report(self.hass, self.entry, "reboot", str(err))
+                _LOGGER.error("Reboot of %s failed: %s", self.entry.title, err)
+                async_report(self.hass, self.entry, "reboot", err)
                 raise
 
-        _LOGGER.info("Neustart von %s ausgelöst", self.entry.title)
+        _LOGGER.info("Reboot of %s triggered", self.entry.title)
         self._async_start_reboot_watch()
 
     async def async_restart_services(self) -> list[str]:
@@ -213,14 +230,11 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
         """
         services = self.data.services_to_restart if self.data else None
         if not services:
-            raise ServerUpdaterError(
-                f"Auf {self.entry.title} müssen keine Dienste neu gestartet werden"
-            )
+            raise ServerUpdaterError("no_services_to_restart", server=self.entry.title)
         safe, excluded = split_restartable_services(services)
         if not safe:
             raise ServerUpdaterError(
-                "Nur Dienste ausstehend, die nicht automatisch neu gestartet werden "
-                f"(Neustart des Servers nötig): {', '.join(excluded)}"
+                "only_excluded_services", services=", ".join(excluded)
             )
 
         async with self._async_busy():
@@ -229,9 +243,9 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
                     await conn.async_restart_services(safe)
             except ServerUpdaterError as err:
                 _LOGGER.error(
-                    "Neustart der Dienste auf %s fehlgeschlagen: %s", self.entry.title, err
+                    "Restarting services on %s failed: %s", self.entry.title, err
                 )
-                async_report(self.hass, self.entry, "services_restart", str(err))
+                async_report(self.hass, self.entry, "services_restart", err)
                 raise
 
         async_report(
@@ -274,21 +288,21 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
         self._reboot_deadline = None
         self.async_update_listeners()
         if problem is None:
-            _LOGGER.info("%s ist nach dem Neustart wieder bereit", self.entry.title)
+            _LOGGER.info("%s is ready again after the reboot", self.entry.title)
         else:
-            _LOGGER.error("Neustart von %s: %s", self.entry.title, problem)
+            _LOGGER.error("Reboot of %s: %s", self.entry.title, problem)
         async_report(self.hass, self.entry, "reboot", problem)
 
-    def reboot_problem(self) -> str | None:
+    def reboot_problem(self) -> ServerUpdaterError | None:
         """Why the server isn't (yet) back after a reboot, or None if it is."""
         if not self.last_update_success or self.data is None:
-            return "Server nach dem Neustart nicht erreichbar"
+            return ServerUpdaterError("unreachable_after_reboot")
         before = self._boot_time_before_reboot
         if before is not None and self.data.boot_time is not None and self.data.boot_time <= before:
-            return "Startzeitpunkt unverändert, der Server wurde offenbar nicht neu gestartet"
+            return ServerUpdaterError("boot_time_unchanged")
         if self.data.autostart_guests_stopped:
             guests = ", ".join(str(guest) for guest in self.data.autostart_guests_stopped)
-            return f"Gäste mit Autostart laufen nicht: {guests}"
+            return ServerUpdaterError("guests_not_running", guests=guests)
         return None
 
     def _async_cancel_delayed_refresh(self) -> None:

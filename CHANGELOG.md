@@ -6,6 +6,13 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Geändert
+
+- Fehlermeldungen, Benachrichtigungen, Neustart-Gründe und Versionshinweise
+  erscheinen in der Sprache von Home Assistant (Deutsch oder Englisch) statt
+  immer auf Deutsch. Das gilt auch für `error` in `server_updater_event`.
+- Log-Meldungen sind jetzt auf Englisch, wie in Home Assistant üblich.
+
 ## [0.8.1] - 2026-12-04
 
 ### Behoben

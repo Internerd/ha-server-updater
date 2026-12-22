@@ -34,6 +34,7 @@ from .const import (
 from .coordinator import ServerUpdaterCoordinator, split_restartable_services
 from .docker_coordinator import ContainerCoordinator
 from .ssh_client import ServerUpdaterError
+from .texts import async_error_text
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,8 +68,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         failed = [result for result in results if result["error"]]
         if failed and not call.return_response:
             raise HomeAssistantError(
-                "Wartung fehlgeschlagen: "
-                + "; ".join(f"{result['server']}: {result['error']}" for result in failed)
+                translation_domain=DOMAIN,
+                translation_key="maintenance_failed",
+                translation_placeholders={
+                    "errors": "; ".join(
+                        f"{result['server']}: {result['error']}" for result in failed
+                    )
+                },
             )
         return {"servers": results} if call.return_response else None
 
@@ -97,7 +103,9 @@ def _resolve_entry_ids(hass: HomeAssistant, device_ids: list[str] | None) -> lis
         matches = [e for e in _device_entry_ids(device) if e in loaded] if device else []
         if not matches:
             raise ServiceValidationError(
-                f"Gerät {device_id} gehört zu keinem geladenen Server von Server Updater"
+                translation_domain=DOMAIN,
+                translation_key="device_without_server",
+                translation_placeholders={"device_id": device_id},
             )
         entry_ids.extend(e for e in matches if e not in entry_ids)
     return entry_ids
@@ -174,14 +182,16 @@ async def _async_maintain(
             await apt.async_reboot()
             result["rebooted"] = True
     except ServerUpdaterError as err:
-        _LOGGER.error("Wartung von %s fehlgeschlagen: %s", apt.entry.title, err)
-        result["error"] = str(err)
+        _LOGGER.error("Maintenance of %s failed: %s", apt.entry.title, err)
+        result["error"] = async_error_text(hass, err)
     return result
 
 
 async def _async_refresh(coordinator: ServerUpdaterCoordinator) -> None:
     await coordinator.async_refresh()
     if not coordinator.last_update_success or coordinator.data is None:
+        err = coordinator.last_exception
         raise ServerUpdaterError(
-            f"Server nicht erreichbar: {coordinator.last_exception or 'unbekannter Fehler'}"
+            "server_unreachable",
+            error=async_error_text(coordinator.hass, err) if err else "?",
         )

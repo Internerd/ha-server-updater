@@ -178,5 +178,130 @@
         "always": "Always"
       }
     }
+  },
+  "exceptions": {
+    "connect_timeout": {
+      "message": "Timed out connecting to {host}:{port}"
+    },
+    "connect_failed": {
+      "message": "Connecting to {host} failed: {error}"
+    },
+    "no_host_key": {
+      "message": "{host} did not provide a host key"
+    },
+    "invalid_private_key": {
+      "message": "Invalid private key ({error}). Please paste the entire contents of the private key file, including the -----BEGIN...-----/-----END...----- lines."
+    },
+    "invalid_stored_host_key": {
+      "message": "The stored host key for {host} is invalid ({error})"
+    },
+    "host_key_mismatch": {
+      "message": "The host key of {host} doesn't match the stored one. If the server was reinstalled or its address changed, please reconfigure the integration."
+    },
+    "login_rejected": {
+      "message": "Login to {host} as {username} was rejected"
+    },
+    "not_connected": {
+      "message": "Not connected"
+    },
+    "command_timeout": {
+      "message": "Timed out running '{command}'"
+    },
+    "command_failed": {
+      "message": "'{command}' failed: {error}"
+    },
+    "sudo_check_failed": {
+      "message": "The sudo check failed. Please check the sudo password or the NOPASSWD configuration."
+    },
+    "package_download_failed": {
+      "message": "The package source doesn't serve some packages (the mirror is probably being synchronized), even after another apt-get update. Nothing was installed, please try again later. Details: {error}"
+    },
+    "docker_inspect_unreadable": {
+      "message": "The response of 'docker inspect' is unreadable: {error}"
+    },
+    "server_busy": {
+      "message": "An operation is already running on {server}, please try again later"
+    },
+    "no_services_to_restart": {
+      "message": "No services need restarting on {server}"
+    },
+    "only_excluded_services": {
+      "message": "Only services that are not restarted automatically are pending (the server needs a reboot): {services}"
+    },
+    "unreachable_after_reboot": {
+      "message": "Server not reachable after the reboot"
+    },
+    "boot_time_unchanged": {
+      "message": "Boot time unchanged, the server apparently didn't reboot"
+    },
+    "guests_not_running": {
+      "message": "Autostart guests are not running: {guests}"
+    },
+    "container_unknown": {
+      "message": "The container is no longer in the inventory, please rescan"
+    },
+    "container_not_updatable": {
+      "message": "This container can't be updated automatically"
+    },
+    "server_unreachable": {
+      "message": "Server not reachable: {error}"
+    },
+    "maintenance_failed": {
+      "message": "Maintenance failed: {errors}"
+    },
+    "device_without_server": {
+      "message": "Device {device_id} doesn't belong to a loaded Server Updater server"
+    },
+    "reboot_reason_kernel": {
+      "message": "New kernel {newest} installed, still running {running}"
+    },
+    "reboot_reason_packages": {
+      "message": "Packages: {packages}"
+    },
+    "reboot_reason_services": {
+      "message": "Services with outdated libraries that only a reboot updates: {services}"
+    },
+    "container_on_server": {
+      "message": "container **{container}** on **{server}**"
+    },
+    "update_failed": {
+      "message": "Package update for {target} failed:"
+    },
+    "reboot_failed": {
+      "message": "Reboot of {target} failed:"
+    },
+    "services_restart_failed": {
+      "message": "Restarting services on {target} failed:"
+    },
+    "container_update_failed": {
+      "message": "Update of {target} failed:"
+    },
+    "container_restart_failed": {
+      "message": "Restarting {target} failed:"
+    },
+    "container_stop_failed": {
+      "message": "Stopping {target} failed:"
+    },
+    "container_start_failed": {
+      "message": "Starting {target} failed:"
+    },
+    "image_prune_failed": {
+      "message": "Pruning Docker images on {target} failed:"
+    },
+    "version_unknown": {
+      "message": "installed"
+    },
+    "version_one_package": {
+      "message": "{version} (+{count} package)"
+    },
+    "version_packages": {
+      "message": "{version} (+{count} packages)"
+    },
+    "release_notes_title": {
+      "message": "**{count} package update(s) available**"
+    },
+    "release_notes_header": {
+      "message": "| Package | Installed | New |"
+    }
   }
 }

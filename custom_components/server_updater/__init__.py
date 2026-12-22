@@ -64,7 +64,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # integration from loading. The user can retry via the rescan
         # button once the underlying issue is fixed.
         _LOGGER.debug(
-            "Erste Docker-Inventarisierung für %s fehlgeschlagen, wird ohne Container fortgesetzt",
+            "Initial Docker scan of %s failed, continuing without containers",
             entry.title,
         )
 
