@@ -430,7 +430,7 @@ class ServerConnection:
             )
             if refresh.exit_status != 0:
                 _LOGGER.warning(
-                    "apt-get update auf %s fehlgeschlagen (Exit %s): %s",
+                    "apt-get update on %s failed (exit %s): %s",
                     self._host,
                     refresh.exit_status,
                     str(refresh.stderr).strip(),
@@ -515,7 +515,7 @@ class ServerConnection:
         )
         if result.exit_status != 0:
             _LOGGER.warning(
-                "needrestart auf %s fehlgeschlagen (Exit %s): %s",
+                "needrestart on %s failed (exit %s): %s",
                 self._host,
                 result.exit_status,
                 str(result.stderr).strip(),
@@ -566,7 +566,7 @@ class ServerConnection:
         )
         if result.exit_status != 0:
             _LOGGER.debug(
-                "pvesh get %s auf %s fehlgeschlagen: %s",
+                "pvesh get %s on %s failed: %s",
                 path,
                 self._host,
                 str(result.stderr).strip(),
@@ -607,8 +607,8 @@ class ServerConnection:
         upgrade = await self._async_dist_upgrade()
         if upgrade.exit_status != 0 and _is_fetch_failure(str(upgrade.stderr)):
             _LOGGER.warning(
-                "Pakete auf %s konnten nicht heruntergeladen werden, aktualisiere "
-                "Paketlisten und versuche es in %s s erneut: %s",
+                "Packages on %s could not be downloaded, refreshing the package "
+                "lists and retrying in %s s: %s",
                 self._host,
                 APT_FETCH_RETRY_DELAY,
                 str(upgrade.stderr).strip(),
@@ -652,7 +652,7 @@ class ServerConnection:
             # been run yet; apt also runs non-interactively without it, as
             # there's no terminal and stdin is closed.
             _LOGGER.info(
-                "sudo auf %s erlaubt kein DEBIAN_FRONTEND (%s), fahre ohne fort",
+                "sudo on %s doesn't allow DEBIAN_FRONTEND (%s), continuing without it",
                 self._host,
                 str(result.stderr).strip(),
             )
@@ -670,7 +670,7 @@ class ServerConnection:
         ps_result = await self._run("docker ps -a --format '{{.ID}}'", use_sudo=True)
         if ps_result.exit_status != 0:
             _LOGGER.debug(
-                "docker ps auf %s nicht verfügbar (Exit %s): %s",
+                "docker ps not available on %s (exit %s): %s",
                 self._host,
                 ps_result.exit_status,
                 str(ps_result.stderr).strip(),
@@ -794,7 +794,7 @@ class ServerConnection:
     async def async_container_action(self, action: str, name: str) -> None:
         """Run `docker restart|stop|start <name>`."""
         if action not in ("restart", "stop", "start"):
-            raise ValueError(f"Unbekannte Container-Aktion {action}")
+            raise ValueError(f"Unknown container action {action}")
         result = await self._run(
             f"docker {action} {shlex.quote(name)}",
             use_sudo=True,
@@ -852,7 +852,7 @@ class ServerConnection:
             # commonly surfaces as a connection error rather than a
             # clean command result. This is the expected outcome.
             _LOGGER.debug(
-                "Verbindung zu %s nach Reboot-Befehl unterbrochen (erwartet)", self._host
+                "Connection to %s dropped after the reboot command (expected)", self._host
             )
 
 

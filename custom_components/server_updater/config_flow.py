@@ -345,7 +345,7 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
                 offered = await async_fetch_host_key(data[CONF_HOST], data[CONF_PORT])
                 fingerprint = host_key_fingerprint(offered)
             except (ServerUpdaterError, ValueError) as fetch_err:
-                _LOGGER.warning("Hostschlüssel nicht abrufbar: %s", fetch_err)
+                _LOGGER.warning("Couldn't fetch the host key: %s", fetch_err)
                 errors["base"] = "cannot_connect"
                 placeholders["error"] = async_error_text(self.hass, err)
                 return errors, placeholders
@@ -354,12 +354,12 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
             placeholders["fingerprint"] = fingerprint
             return errors, placeholders
         except ServerAuthError as err:
-            _LOGGER.warning("Anmeldung fehlgeschlagen: %s", err)
+            _LOGGER.warning("Login failed: %s", err)
             errors["base"] = "invalid_auth"
             placeholders["error"] = async_error_text(self.hass, err)
             return errors, placeholders
         except ServerUpdaterError as err:
-            _LOGGER.warning("Verbindungstest fehlgeschlagen: %s", err)
+            _LOGGER.warning("Connection test failed: %s", err)
             errors["base"] = "cannot_connect"
             placeholders["error"] = async_error_text(self.hass, err)
             return errors, placeholders

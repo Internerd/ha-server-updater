@@ -105,7 +105,7 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
         """Pin the host key seen on first contact (entries from before 0.7.0)."""
         if self.entry.data.get(CONF_HOST_KEY):
             return
-        _LOGGER.info("Hostschlüssel von %s wird ab jetzt geprüft", self.entry.title)
+        _LOGGER.info("The host key of %s is checked from now on", self.entry.title)
         self.hass.config_entries.async_update_entry(
             self.entry, data={**self.entry.data, CONF_HOST_KEY: host_key}
         )
@@ -199,7 +199,7 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
                     if reboot:
                         await conn.async_reboot()
             except ServerUpdaterError as err:
-                _LOGGER.error("Update für %s fehlgeschlagen: %s", self.entry.title, err)
+                _LOGGER.error("Update of %s failed: %s", self.entry.title, err)
                 async_report(self.hass, self.entry, "update", err)
                 raise
 
@@ -216,11 +216,11 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
                 async with self.build_connection() as conn:
                     await conn.async_reboot()
             except ServerUpdaterError as err:
-                _LOGGER.error("Neustart von %s fehlgeschlagen: %s", self.entry.title, err)
+                _LOGGER.error("Reboot of %s failed: %s", self.entry.title, err)
                 async_report(self.hass, self.entry, "reboot", err)
                 raise
 
-        _LOGGER.info("Neustart von %s ausgelöst", self.entry.title)
+        _LOGGER.info("Reboot of %s triggered", self.entry.title)
         self._async_start_reboot_watch()
 
     async def async_restart_services(self) -> list[str]:
@@ -243,7 +243,7 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
                     await conn.async_restart_services(safe)
             except ServerUpdaterError as err:
                 _LOGGER.error(
-                    "Neustart der Dienste auf %s fehlgeschlagen: %s", self.entry.title, err
+                    "Restarting services on %s failed: %s", self.entry.title, err
                 )
                 async_report(self.hass, self.entry, "services_restart", err)
                 raise
@@ -288,9 +288,9 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
         self._reboot_deadline = None
         self.async_update_listeners()
         if problem is None:
-            _LOGGER.info("%s ist nach dem Neustart wieder bereit", self.entry.title)
+            _LOGGER.info("%s is ready again after the reboot", self.entry.title)
         else:
-            _LOGGER.error("Neustart von %s: %s", self.entry.title, problem)
+            _LOGGER.error("Reboot of %s: %s", self.entry.title, problem)
         async_report(self.hass, self.entry, "reboot", problem)
 
     def reboot_problem(self) -> ServerUpdaterError | None:

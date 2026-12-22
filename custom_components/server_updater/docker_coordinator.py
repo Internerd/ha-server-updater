@@ -163,7 +163,7 @@ class ContainerCoordinator(DataUpdateCoordinator[dict[str, ContainerUpdateStatus
             self.async_set_updated_data(self.containers)
         except ServerUpdaterError:
             _LOGGER.warning(
-                "Docker-Inventarisierung für %s fehlgeschlagen", self.entry.title
+                "Docker scan of %s failed", self.entry.title
             )
             raise
         finally:
@@ -234,9 +234,9 @@ class ContainerCoordinator(DataUpdateCoordinator[dict[str, ContainerUpdateStatus
             async_report(self.hass, self.entry, "image_prune", err)
             raise
         _LOGGER.info(
-            "Docker-Images auf %s aufgeräumt, freigegeben: %s",
+            "Pruned Docker images on %s, reclaimed: %s",
             self.entry.title,
-            reclaimed or "unbekannt",
+            reclaimed or "unknown",
         )
         async_report(self.hass, self.entry, "image_prune", reclaimed=reclaimed)
         return reclaimed
@@ -257,7 +257,7 @@ class ContainerCoordinator(DataUpdateCoordinator[dict[str, ContainerUpdateStatus
                     await self._async_read_states(conn)
             except ServerUpdaterError as err:
                 _LOGGER.debug(
-                    "Container-Status auf %s nicht lesbar: %s", self.entry.title, err
+                    "Couldn't read container states on %s: %s", self.entry.title, err
                 )
                 for status in self.containers.values():
                     status.state = None

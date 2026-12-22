@@ -182,7 +182,7 @@ async def _async_maintain(
             await apt.async_reboot()
             result["rebooted"] = True
     except ServerUpdaterError as err:
-        _LOGGER.error("Wartung von %s fehlgeschlagen: %s", apt.entry.title, err)
+        _LOGGER.error("Maintenance of %s failed: %s", apt.entry.title, err)
         result["error"] = async_error_text(hass, err)
     return result
 

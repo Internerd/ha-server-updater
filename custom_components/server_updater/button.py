@@ -191,7 +191,7 @@ class RescanContainersButton(_ServerDockerButton):
             await self.coordinator.async_rescan()
         except ServerUpdaterError:
             _LOGGER.error(
-                "Container-Inventarisierung für %s fehlgeschlagen, siehe vorheriges Log",
+                "Container scan of %s failed, see the previous log entry",
                 self.coordinator.entry.title,
             )
 
