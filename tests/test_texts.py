@@ -9,6 +9,7 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.server_updater.const import DOMAIN
+from custom_components.server_updater.texts import async_text
 
 from .conftest import notifications, setup_server
 from .fake_server import FakeServer
@@ -103,3 +104,19 @@ async def test_configured_language(
     message = next(iter(notifications(hass).values()))["message"]
     assert message.startswith(notification)
     assert error in message
+
+
+async def test_text_while_new_language_is_still_loading(hass, servers) -> None:
+    await setup_server(hass, servers)
+    # Never loaded: the test harness keeps loaded languages across tests.
+    hass.config.language = "xx"
+    assert async_text(hass, "server_unreachable", error="x") == "Server not reachable: x"
+    assert async_text(hass, "no_such_text", error="x") == "no_such_text x"
+
+
+async def test_remote_output_is_not_interpreted(hass, servers) -> None:
+    """Braces in a server's output must not be treated as placeholders."""
+    await setup_server(hass, servers)
+    output = "{0.__class__} {command} %s"
+    text = async_text(hass, "command_failed", command="x", error=output)
+    assert text.endswith(output)
