@@ -145,6 +145,22 @@ class OPNsenseUpdateEntity(SystemUpdateEntity):
     _attr_translation_key = "firmware"
 
     @property
+    def latest_version(self) -> str | None:
+        """OPNsense's new version, or the package count if it stays the same."""
+        data = self._data
+        if data and data.new_os_version and data.new_os_version != self.installed_version:
+            return data.new_os_version
+        return super().latest_version
+
+    def version_is_newer(self, latest_version: str, installed_version: str) -> bool:
+        """Any other version is a pending update.
+
+        Home Assistant's comparison ignores the hotfix number, so 26.1.11_10
+        wouldn't count as newer than 26.1.11_2.
+        """
+        return latest_version != installed_version
+
+    @property
     def release_summary(self) -> str | None:
         summary = super().release_summary
         if summary is None or not self._data.update_reboots:

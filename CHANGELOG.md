@@ -16,6 +16,9 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
   erscheinen in der Sprache von Home Assistant (Deutsch oder Englisch) statt
   immer auf Deutsch. Das gilt auch für `error` in `server_updater_event`.
 - Log-Meldungen sind jetzt auf Englisch, wie in Home Assistant üblich.
+- OPNsense: „Neueste Version“ zeigt jetzt die neue OPNsense-Version (z. B.
+  `26.1.11_10`) statt der installierten mit Paketanzahl. Die Anzahl erscheint nur
+  noch, wenn ausschließlich andere Pakete aktualisiert werden.
 
 ## [0.9.0] - 2026-12-26
 

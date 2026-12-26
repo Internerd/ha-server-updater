@@ -400,6 +400,9 @@ auf der Firewall nicht aktiviert sein.
 
 **Verhalten**
 
+- **Neueste Version** ist die neue OPNsense-Version, z. B. `26.1.11_10`.
+  Werden nur andere Pakete aktualisiert, steht dort die installierte Version
+  mit Paketanzahl, z. B. `26.1.11_10 (+3 Pakete)`.
 - **Automatischer Neustart**: Enthält ein Update einen neuen Kernel oder ein
   neues Basissystem, startet OPNsense nach der Installation **von selbst
   neu**. Das lässt sich über die API nicht verhindern. Die Entität weist
