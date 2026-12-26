@@ -218,7 +218,15 @@ def _parse_status(status: dict[str, Any]) -> UpdateCheckResult:
         )
         for pkg in (raw.values() if isinstance(raw, dict) else raw)
     ]
+    # OPNsense's version is that of its core package. The target differs from
+    # the installed one while changing the release type (e.g. to development).
+    core_names = (status.get("product_target"), status.get("product_id"), "opnsense")
+    new_versions = {pkg.name: pkg.new_version for pkg in packages}
+    new_os_version = next(
+        (new_versions[name] for name in core_names if name in new_versions), None
+    )
     return UpdateCheckResult(
+        new_os_version=new_os_version,
         update_count=len(packages),
         packages=packages,
         os_name=product.get("product_name") or "OPNsense",

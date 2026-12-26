@@ -6,6 +6,15 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-26
+
+### Geändert
+
+- **OPNsense und Proxmox VE**: „Neueste Version“ zeigt jetzt die tatsächlich
+  neue Version (z. B. `26.1.11_10` oder `Proxmox VE 9.0.11`) statt der
+  installierten mit Paketanzahl. Die Anzahl erscheint dort nur noch, wenn
+  ausschließlich andere Pakete aktualisiert werden.
+
 ## [0.10.0] - 2026-12-26
 
 ### Geändert
@@ -327,7 +336,8 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 - `button` zum Aktualisieren sowie Aktualisieren + Neustarten
 - HACS-Kompatibilität (`hacs.json`, versioniertes `manifest.json`)
 
-[Unreleased]: https://github.com/Internerd/ha-server-updater/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Internerd/ha-server-updater/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/Internerd/ha-server-updater/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/Internerd/ha-server-updater/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Internerd/ha-server-updater/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/Internerd/ha-server-updater/compare/v0.8.0...v0.8.1
