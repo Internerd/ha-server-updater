@@ -6,6 +6,17 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-26
+
+### Geändert
+
+- **Komplett auf Deutsch und Englisch**, auch die OPNsense-Texte (danke an
+  badgerwithagun für den Großteil der Übersetzung):
+  Fehlermeldungen, Benachrichtigungen, Neustart-Gründe und Versionshinweise
+  erscheinen in der Sprache von Home Assistant (Deutsch oder Englisch) statt
+  immer auf Deutsch. Das gilt auch für `error` in `server_updater_event`.
+- Log-Meldungen sind jetzt auf Englisch, wie in Home Assistant üblich.
+
 ## [0.9.0] - 2026-12-26
 
 ### Hinzugefügt
@@ -316,7 +327,8 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 - `button` zum Aktualisieren sowie Aktualisieren + Neustarten
 - HACS-Kompatibilität (`hacs.json`, versioniertes `manifest.json`)
 
-[Unreleased]: https://github.com/Internerd/ha-server-updater/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Internerd/ha-server-updater/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Internerd/ha-server-updater/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Internerd/ha-server-updater/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/Internerd/ha-server-updater/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/Internerd/ha-server-updater/compare/v0.7.2...v0.8.0

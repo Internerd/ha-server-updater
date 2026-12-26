@@ -160,13 +160,13 @@ async def test_pending_updates(hass, fw, hass_ws_client, version) -> None:
     await setup_fw(hass)
     state = hass.states.get(ENTITY)
     assert state.state == STATE_ON
-    assert state.attributes["latest_version"] == f"{version} (+2 Pakete)"
-    assert "startet" in state.attributes["release_summary"]
+    assert state.attributes["latest_version"] == f"{version} (+2 packages)"
+    assert "reboots" in state.attributes["release_summary"]
 
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": "update/release_notes", "entity_id": ENTITY})
     notes = (await client.receive_json())["result"]
-    assert "automatisch neu" in notes and "| kernel | 25.7.8 | 25.7.11 |" in notes
+    assert "reboots automatically" in notes and "| kernel | 25.7.8 | 25.7.11 |" in notes
 
 
 async def test_major_upgrade_is_shown_but_not_offered(hass, fw) -> None:
@@ -261,7 +261,7 @@ async def test_update_that_never_starts(hass, fw, monkeypatch) -> None:
     fw.packages = {"curl": ("1", "2")}
     fw.progress = [CHECK_LOG]
     await setup_fw(hass)
-    with pytest.raises(HomeAssistantError, match="nicht gestartet"):
+    with pytest.raises(HomeAssistantError, match="did not start"):
         await install(hass)
 
 
@@ -349,3 +349,26 @@ async def test_reconfigure_keeps_secrets_and_options_hide_apt(hass, fw) -> None:
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert set(result["data_schema"].schema) == {"scan_interval_minutes", "notify_on_failure"}
+
+
+@pytest.mark.parametrize(
+    ("language", "error", "warning"),
+    [
+        ("de", "fw hat den API-Schlüssel oder das Secret abgelehnt", "automatisch neu"),
+        ("en", "fw rejected the API key or secret", "reboots automatically"),
+    ],
+)
+async def test_texts_in_configured_language(hass, fw, language, error, warning) -> None:
+    hass.config.language = language
+    result = await start_flow(hass)
+    fw.http_status = 401
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], FORM)
+    assert result["description_placeholders"]["error"] == error
+
+    fw.http_status = 200
+    fw.packages = {"kernel": ("1", "2")}
+    fw.needs_reboot = True
+    await setup_fw(hass)
+    state = hass.states.async_all("update")[0]
+    entity = hass.data["entity_components"]["update"].get_entity(state.entity_id)
+    assert warning in await entity.async_release_notes()

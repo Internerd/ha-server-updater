@@ -6,13 +6,11 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .docker_coordinator import ContainerCoordinator
 from .entity import ContainerEntity, async_track_container_entities, container_device_id
-from .ssh_client import ServerUpdaterError
 
 ATTR_STATE = "state"
 ATTR_STATUS = "status"
@@ -83,7 +81,4 @@ class ContainerRunningSwitch(ContainerEntity, SwitchEntity):
         await self._async_action("stop")
 
     async def _async_action(self, action: str) -> None:
-        try:
-            await self.coordinator.async_container_action(self._container_name, action)
-        except ServerUpdaterError as err:
-            raise HomeAssistantError(str(err)) from err
+        await self.coordinator.async_container_action(self._container_name, action)

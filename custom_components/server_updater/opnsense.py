@@ -90,41 +90,33 @@ class OPNsenseConnection:
                 allow_redirects=False,
             ) as response:
                 if response.status == 401:
-                    raise ServerAuthError(
-                        f"{self._host} hat den API-Schlüssel oder das Secret abgelehnt"
-                    )
+                    raise ServerAuthError("opnsense_key_rejected", host=self._host)
                 if response.status == 403:
-                    raise ServerAuthError(
-                        f"Dem API-Benutzer auf {self._host} fehlt das Recht "
-                        "„System: Firmware“"
-                    )
+                    raise ServerAuthError("opnsense_privilege_missing", host=self._host)
                 if response.status != 200:
                     raise ServerConnectionError(
-                        f"{self._host} antwortet mit HTTP {response.status}"
+                        "opnsense_http_status", host=self._host, status=response.status
                     )
                 payload = await response.json(content_type=None)
         except aiohttp.ClientConnectorCertificateError as err:
             raise ServerConnectionError(
-                f"Dem TLS-Zertifikat von {self._host} wird nicht vertraut. Bei einem "
-                "selbstsignierten Zertifikat die Zertifikatsprüfung abschalten."
+                "opnsense_certificate_untrusted", host=self._host
             ) from err
         except TimeoutError as err:
             raise ServerConnectionError(
-                f"Zeitüberschreitung bei der Anfrage an {self._host}:{self._port}"
+                "connect_timeout", host=self._host, port=self._port
             ) from err
         except (aiohttp.ClientError, ValueError) as err:
-            raise ServerConnectionError(f"Anfrage an {self._host} fehlgeschlagen: {err}") from err
+            raise ServerConnectionError("connect_failed", host=self._host, error=err) from err
         if not isinstance(payload, dict):
-            raise ServerConnectionError(f"Unerwartete Antwort von {self._host}")
+            raise ServerConnectionError("opnsense_no_firmware_info", host=self._host)
         return payload
 
     async def async_test_connection(self) -> None:
         """Validate address, credentials and privilege without starting a check."""
         status = await self._request("GET", "status")
         if not isinstance(status.get("product"), dict):
-            raise ServerConnectionError(
-                f"{self._host} liefert keine OPNsense-Firmware-Informationen"
-            )
+            raise ServerConnectionError("opnsense_no_firmware_info", host=self._host)
 
     async def async_check_updates(self) -> UpdateCheckResult:
         """Let the firewall check its mirror and return the result."""
@@ -142,8 +134,7 @@ class OPNsenseConnection:
             "upgrade",
         ):
             raise ServerCommandError(
-                "Update-Prüfung auf OPNsense fehlgeschlagen: "
-                f"{status.get('status_msg') or 'kein Ergebnis'}"
+                "opnsense_check_failed", error=status.get("status_msg") or "?"
             )
         return _parse_status(status)
 
@@ -153,9 +144,7 @@ class OPNsenseConnection:
         deadline = loop.time() + READY_TIMEOUT
         while (await self._request("GET", "running")).get("status") != "ready":
             if loop.time() >= deadline:
-                raise ServerCommandError(
-                    f"Auf {self._host} läuft bereits ein anderer Firmware-Vorgang"
-                )
+                raise ServerCommandError("server_busy", server=self._host)
             await asyncio.sleep(POLL_INTERVAL)
 
     async def async_apply_updates(self) -> bool:
@@ -195,7 +184,7 @@ class OPNsenseConnection:
                 if log and log != previous_log:
                     started = True
                 elif loop.time() - start >= START_TIMEOUT:
-                    raise ServerCommandError("OPNsense hat das Update nicht gestartet")
+                    raise ServerCommandError("opnsense_update_not_started", host=self._host)
                 else:
                     continue
             if not log:
@@ -204,15 +193,12 @@ class OPNsenseConnection:
                     return True
                 continue
             if _PARTIAL_FAILURE in log:
-                raise ServerCommandError(
-                    "OPNsense konnte das Update nicht vollständig installieren. "
-                    f"Ende des Protokolls: {_log_tail(log)}"
-                )
+                raise ServerCommandError("opnsense_update_incomplete", log=_log_tail(log))
             if progress.get("status") == "reboot":
                 return True
             if progress.get("status") == "done":
                 return False
-        raise ServerCommandError(f"Zeitüberschreitung beim Update von {self._host}")
+        raise ServerCommandError("opnsense_update_timeout", host=self._host)
 
 
 def _has_check_result(status: dict[str, Any]) -> bool:
