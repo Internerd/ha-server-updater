@@ -40,6 +40,7 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
+from homeassistant.helpers.translation import async_load_integrations
 
 from .const import (
     CONF_ACCEPT_HOST_KEY,
@@ -71,6 +72,7 @@ from .ssh_client import (
     async_fetch_host_key,
     host_key_fingerprint,
 )
+from .texts import async_error_text
 
 # Secrets are never sent back to the form; leaving them empty when
 # reconfiguring keeps the stored value.
@@ -380,12 +382,14 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_validate_opnsense(
         self, data: Mapping[str, Any]
     ) -> tuple[dict[str, str], dict[str, str]]:
+        # Not loaded yet when the first server is added.
+        await async_load_integrations(self.hass, {DOMAIN})
         try:
             await OPNsenseConnection.from_data(self.hass, data).async_test_connection()
         except ServerAuthError as err:
-            return {"base": "invalid_auth"}, {"error": str(err)}
+            return {"base": "invalid_auth"}, {"error": async_error_text(self.hass, err)}
         except ServerUpdaterError as err:
-            return {"base": "cannot_connect"}, {"error": str(err)}
+            return {"base": "cannot_connect"}, {"error": async_error_text(self.hass, err)}
         return {}, {}
 
     # --- helpers -----------------------------------------------------------
@@ -479,6 +483,8 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
         Otherwise a different host key is only used if the user confirmed
         exactly the key whose fingerprint was shown to them before.
         """
+        # Not loaded yet when the first server is added.
+        await async_load_integrations(self.hass, {DOMAIN})
         errors: dict[str, str] = {}
         placeholders: dict[str, str] = {}
 
@@ -495,23 +501,23 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
                 offered = await async_fetch_host_key(data[CONF_HOST], data[CONF_PORT])
                 fingerprint = host_key_fingerprint(offered)
             except (ServerUpdaterError, ValueError) as fetch_err:
-                _LOGGER.warning("Hostschlüssel nicht abrufbar: %s", fetch_err)
+                _LOGGER.warning("Couldn't fetch the host key: %s", fetch_err)
                 errors["base"] = "cannot_connect"
-                placeholders["error"] = str(err)
+                placeholders["error"] = async_error_text(self.hass, err)
                 return errors, placeholders
             self._offered_host_key = offered
             errors["base"] = "host_key_changed"
             placeholders["fingerprint"] = fingerprint
             return errors, placeholders
         except ServerAuthError as err:
-            _LOGGER.warning("Anmeldung fehlgeschlagen: %s", err)
+            _LOGGER.warning("Login failed: %s", err)
             errors["base"] = "invalid_auth"
-            placeholders["error"] = str(err)
+            placeholders["error"] = async_error_text(self.hass, err)
             return errors, placeholders
         except ServerUpdaterError as err:
-            _LOGGER.warning("Verbindungstest fehlgeschlagen: %s", err)
+            _LOGGER.warning("Connection test failed: %s", err)
             errors["base"] = "cannot_connect"
-            placeholders["error"] = str(err)
+            placeholders["error"] = async_error_text(self.hass, err)
             return errors, placeholders
 
         if conn.server_host_key:

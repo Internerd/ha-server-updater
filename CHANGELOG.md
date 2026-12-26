@@ -6,6 +6,15 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Geändert
+
+- **Komplett auf Deutsch und Englisch**, auch die OPNsense-Texte (danke an
+  badgerwithagun für den Großteil der Übersetzung):
+  Fehlermeldungen, Benachrichtigungen, Neustart-Gründe und Versionshinweise
+  erscheinen in der Sprache von Home Assistant (Deutsch oder Englisch) statt
+  immer auf Deutsch. Das gilt auch für `error` in `server_updater_event`.
+- Log-Meldungen sind jetzt auf Englisch, wie in Home Assistant üblich.
+
 ## [0.9.0] - 2026-12-26
 
 ### Hinzugefügt

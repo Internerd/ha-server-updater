@@ -10,7 +10,6 @@ from __future__ import annotations
 from homeassistant.components.update import UpdateEntity, UpdateEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import ATTR_MAJOR_UPGRADE, DOMAIN
@@ -22,7 +21,8 @@ from .entity import (
     async_track_container_entities,
     container_device_id,
 )
-from .ssh_client import ServerUpdaterError, UpdateCheckResult
+from .ssh_client import UpdateCheckResult
+from .texts import async_text
 
 # HA truncates release_summary at 255 characters.
 MAX_RELEASE_SUMMARY = 255
@@ -89,7 +89,7 @@ class SystemUpdateEntity(ServerUpdaterEntity, UpdateEntity):
         data = self._data
         if data is None:
             return None
-        return data.os_version or "installiert"
+        return data.os_version or async_text(self.hass, "version_unknown")
 
     @property
     def latest_version(self) -> str | None:
@@ -99,8 +99,8 @@ class SystemUpdateEntity(ServerUpdaterEntity, UpdateEntity):
             return None
         if data.update_count == 0:
             return installed
-        noun = "Paket" if data.update_count == 1 else "Pakete"
-        return f"{installed} (+{data.update_count} {noun})"
+        key = "version_one_package" if data.update_count == 1 else "version_packages"
+        return async_text(self.hass, key, version=installed, count=data.update_count)
 
     @property
     def release_summary(self) -> str | None:
@@ -126,9 +126,9 @@ class SystemUpdateEntity(ServerUpdaterEntity, UpdateEntity):
         ]
         return "\n".join(
             [
-                f"**{data.update_count} Paket-Update(s) verfügbar**",
+                async_text(self.hass, "release_notes_title", count=data.update_count),
                 "",
-                "| Paket | Installiert | Neu |",
+                async_text(self.hass, "release_notes_header"),
                 "|---|---|---|",
                 *rows,
             ]
@@ -136,10 +136,7 @@ class SystemUpdateEntity(ServerUpdaterEntity, UpdateEntity):
 
     async def async_install(self, version: str | None, backup: bool, **kwargs) -> None:
         """Run apt-get update && dist-upgrade on the server (without reboot)."""
-        try:
-            await self.coordinator.async_apply_updates(reboot=False)
-        except ServerUpdaterError as err:
-            raise HomeAssistantError(str(err)) from err
+        await self.coordinator.async_apply_updates(reboot=False)
 
 
 class OPNsenseUpdateEntity(SystemUpdateEntity):
@@ -152,7 +149,7 @@ class OPNsenseUpdateEntity(SystemUpdateEntity):
         summary = super().release_summary
         if summary is None or not self._data.update_reboots:
             return summary
-        return "Die Firewall startet nach der Installation automatisch neu."
+        return async_text(self.hass, "opnsense_reboots")
 
     @property
     def in_progress(self) -> bool:
@@ -167,10 +164,7 @@ class OPNsenseUpdateEntity(SystemUpdateEntity):
         notes = await super().async_release_notes()
         if notes is None or not self._data.update_reboots:
             return notes
-        return (
-            "**Achtung: Die Firewall startet nach der Installation automatisch neu, "
-            f"die Internetverbindung ist so lange unterbrochen.**\n\n{notes}"
-        )
+        return f"{async_text(self.hass, 'opnsense_reboot_warning')}\n\n{notes}"
 
 
 class ContainerUpdateEntity(ContainerEntity, UpdateEntity):
@@ -241,10 +235,7 @@ class ContainerUpdateEntity(ContainerEntity, UpdateEntity):
 
     async def async_install(self, version: str | None, backup: bool, **kwargs) -> None:
         """Pull and recreate this container via its Docker Compose service."""
-        try:
-            await self.coordinator.async_install_update(self._container_name)
-        except ServerUpdaterError as err:
-            raise HomeAssistantError(str(err)) from err
+        await self.coordinator.async_install_update(self._container_name)
 
 
 def _short_digest(digest: str) -> str:
