@@ -13,8 +13,8 @@ API auf Updates prüfen und aktualisieren (siehe [OPNsense](#opnsense)).
 Es lassen sich beliebig viele Server konfigurieren, jeder als eigener
 "Config Entry" mit eigenem Gerät und eigenen Entitäten.
 
-Die Oberfläche gibt es auf **Deutsch und Englisch**. Einrichtung, Entitäten
-und Fehlermeldungen folgen der Sprache des Benutzerprofils; Benachrichtigungen,
+Die Oberfläche gibt es auf **Deutsch und Englisch**. Einrichtungsdialoge
+folgen der Sprache des Benutzerprofils; Entitätsnamen, Benachrichtigungen,
 Versionshinweise und Ereignisse der Systemsprache von Home Assistant. Für alle
 anderen Sprachen gilt Englisch. Log-Meldungen sind immer auf Englisch.
 
