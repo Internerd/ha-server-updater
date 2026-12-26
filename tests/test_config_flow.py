@@ -43,6 +43,10 @@ def reconfigure_input(**changes) -> dict:
 async def test_user_flow_pins_host_key(hass, servers) -> None:
     fake = servers["web"] = FakeServer()
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "linux"}
+    )
     result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_HOST_KEY] == public_key(fake.host_key)
@@ -53,6 +57,10 @@ async def test_user_flow_invalid_auth(hass, servers) -> None:
     fake = servers["web"] = FakeServer()
     fake.login_password = "other"
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "linux"}
+    )
     result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "invalid_auth"}

@@ -6,6 +6,19 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **OPNsense-Firewalls**: Update-Prüfung und -Installation über die
+  OPNsense-API, mit einer einzigen `update`-Entität „Firmware“. Benötigt nur
+  einen API-Schlüssel mit dem Recht `System: Firmware`, kein SSH. Startet
+  OPNsense nach einem Update von selbst neu, weist die Entität vorher darauf
+  hin. Große Versionssprünge werden nur angezeigt, nicht installiert.
+
+### Geändert
+
+- Beim Hinzufügen wird zuerst gewählt, ob ein Linux-Server oder eine
+  OPNsense-Firewall eingerichtet wird.
+
 ## [0.8.1] - 2026-12-04
 
 ### Behoben
