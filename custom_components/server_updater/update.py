@@ -57,11 +57,11 @@ async def async_setup_entry(
 class SystemUpdateEntity(ServerUpdaterEntity, UpdateEntity):
     """Pending apt package upgrades of the server itself.
 
-    apt has no single "version" for a whole system, so the installed version
-    is the OS release (e.g. "12.7" or "Proxmox VE 9.0.10") and the latest
-    version adds the number of pending packages. That way the entity is "on"
-    exactly while upgrades are pending, and skipping it is re-offered as soon
-    as the set of pending packages changes.
+    The installed version is the OS release (e.g. "12.7" or "Proxmox VE
+    9.0.10"). If the updates include a new release of Proxmox VE or OPNsense,
+    that is the latest version. Otherwise there is no single new version, so it
+    is the installed one plus the number of pending packages. That way the
+    entity is "on" exactly while upgrades are pending.
     """
 
     _attr_translation_key = "system"
@@ -99,8 +99,18 @@ class SystemUpdateEntity(ServerUpdaterEntity, UpdateEntity):
             return None
         if data.update_count == 0:
             return installed
+        if data.new_os_version and data.new_os_version != installed:
+            return data.new_os_version
         key = "version_one_package" if data.update_count == 1 else "version_packages"
         return async_text(self.hass, key, version=installed, count=data.update_count)
+
+    def version_is_newer(self, latest_version: str, installed_version: str) -> bool:
+        """Any other version is a pending update.
+
+        Home Assistant's comparison ignores the hotfix number of OPNsense, so
+        26.1.11_10 wouldn't count as newer than 26.1.11_2.
+        """
+        return latest_version != installed_version
 
     @property
     def release_summary(self) -> str | None:

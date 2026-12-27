@@ -174,6 +174,9 @@ class UpdateCheckResult:
     # Proxmox VE only: guests with "start at boot" that aren't running. None
     # if not a Proxmox VE host or the guest list couldn't be read.
     autostart_guests_stopped: list[ProxmoxGuest] | None = None
+    # OPNsense and Proxmox VE: os_version after the pending updates; None if only
+    # other packages are updated.
+    new_os_version: str | None = None
     # OPNsense only: installing the pending updates reboots the firewall.
     update_reboots: bool = False
     # OPNsense only: available new release series (never installed from here).
@@ -480,6 +483,7 @@ class ServerConnection:
             autostart_guests_stopped=guests,
             os_name=os_release.get("PRETTY_NAME"),
             os_version=os_version,
+            new_os_version=_new_proxmox_version(os_version, packages),
         )
 
     async def _get_kernels(self) -> tuple[str | None, str | None]:
@@ -889,6 +893,18 @@ def _parse_upgradable(output: str) -> list[UpgradablePackage]:
         else:
             packages.append(UpgradablePackage(name=line.split("/", 1)[0].strip()))
     return packages
+
+
+def _new_proxmox_version(
+    os_version: str | None, packages: list[UpgradablePackage]
+) -> str | None:
+    """Proxmox VE's version is that of pve-manager, as shown by pveversion."""
+    if not os_version or not os_version.startswith("Proxmox VE"):
+        return None
+    for package in packages:
+        if package.name == "pve-manager" and package.new_version:
+            return f"Proxmox VE {package.new_version}"
+    return None
 
 
 def _parse_needrestart(output: str) -> list[str]:

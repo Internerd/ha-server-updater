@@ -75,9 +75,11 @@ Einstellungen-Symbol).
   Point-Release aus `/etc/debian_version` (z. B. `12.7`), bei Ubuntu aus
   `/etc/os-release` (z. B. `24.04.1 LTS`).
 - **Neueste Version**: dieselbe Angabe plus Anzahl ausstehender Pakete, z. B.
-  `12.7 (+5 Pakete)`. Die Entität ist damit genau dann „an“, wenn Updates
-  anstehen. „Überspringen“ gilt für genau diesen Stand – kommen weitere
-  Pakete hinzu, wird das Update wieder angeboten.
+  `12.7 (+5 Pakete)`. „Überspringen“ gilt für genau diesen Stand – kommen
+  weitere Pakete hinzu, wird das Update wieder angeboten. Ist bei **Proxmox VE**
+  eine neue Version dabei (Paket `pve-manager`), steht dort stattdessen diese,
+  z. B. `Proxmox VE 9.0.11`; „Überspringen“ gilt dann, bis die nächste Version
+  erscheint. Die Entität ist genau dann „an“, wenn Updates anstehen.
 - **Versionshinweise**: Tabelle aller Pakete mit installierter und neuer
   Version (aus `apt list --upgradable`).
 - **Installieren**: führt `apt-get update && apt-get dist-upgrade` aus (ohne
@@ -400,6 +402,9 @@ auf der Firewall nicht aktiviert sein.
 
 **Verhalten**
 
+- **Neueste Version** ist die neue OPNsense-Version, z. B. `26.1.11_10`.
+  Werden nur andere Pakete aktualisiert, steht dort die installierte Version
+  mit Paketanzahl, z. B. `26.1.11_10 (+3 Pakete)`.
 - **Automatischer Neustart**: Enthält ein Update einen neuen Kernel oder ein
   neues Basissystem, startet OPNsense nach der Installation **von selbst
   neu**. Das lässt sich über die API nicht verhindern. Die Entität weist

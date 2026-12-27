@@ -152,21 +152,32 @@ async def test_only_the_update_entity(hass, fw) -> None:
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-@pytest.mark.parametrize("version", ["25.7.10", "25.7.11_2", "26.1.r1"])
-async def test_pending_updates(hass, fw, hass_ws_client, version) -> None:
+@pytest.mark.parametrize(
+    ("version", "new"),
+    [("26.1.9", "26.1.11_10"), ("26.1.11_2", "26.1.11_10"), ("26.1.11", "26.1.11_2")],
+)
+async def test_pending_updates(hass, fw, hass_ws_client, version, new) -> None:
     fw.version = version
-    fw.packages = {"opnsense": (version, "26.1.1"), "kernel": ("25.7.8", "25.7.11")}
+    fw.packages = {"opnsense": (version, new), "kernel": ("25.7.8", "25.7.11")}
     fw.needs_reboot = True
     await setup_fw(hass)
     state = hass.states.get(ENTITY)
     assert state.state == STATE_ON
-    assert state.attributes["latest_version"] == f"{version} (+2 packages)"
+    assert state.attributes["latest_version"] == new
     assert "reboots" in state.attributes["release_summary"]
 
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": "update/release_notes", "entity_id": ENTITY})
     notes = (await client.receive_json())["result"]
     assert "reboots automatically" in notes and "| kernel | 25.7.8 | 25.7.11 |" in notes
+
+
+async def test_only_other_packages_pending(hass, fw) -> None:
+    fw.packages = {"curl": ("1", "2"), "openssl": ("1", "2")}
+    await setup_fw(hass)
+    state = hass.states.get(ENTITY)
+    assert state.state == STATE_ON
+    assert state.attributes["latest_version"] == "25.7.10 (+2 packages)"
 
 
 async def test_major_upgrade_is_shown_but_not_offered(hass, fw) -> None:
