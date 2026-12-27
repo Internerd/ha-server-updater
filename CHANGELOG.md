@@ -6,6 +6,10 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- Die README gibt es jetzt auch auf Englisch (`README.en.md`).
+
 ## [0.10.1] - 2026-12-26
 
 ### Geändert
