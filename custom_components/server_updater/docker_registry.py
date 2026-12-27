@@ -9,11 +9,18 @@ guessed at.
 """
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import aiohttp
+from yarl import URL
+
+from .const import REGISTRY_MAX_REDIRECTS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,17 +92,69 @@ def parse_image_reference(ref: str) -> ImageReference:
     return ImageReference(registry=registry, repository=repository, tag=tag, digest=digest)
 
 
+@dataclass
+class _Response:
+    status: int
+    headers: Mapping[str, str]
+    body: bytes
+
+    def json(self) -> dict[str, Any]:
+        try:
+            data = json.loads(self.body)
+        except ValueError as err:
+            raise RegistryError(f"Invalid JSON: {err}") from err
+        if not isinstance(data, dict):
+            raise RegistryError("Unexpected JSON")
+        return data
+
+
+async def _async_get(
+    session: aiohttp.ClientSession,
+    url: str,
+    timeout: float,
+    params: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
+) -> _Response:
+    """GET a URL over HTTPS only, including every redirect.
+
+    Auth endpoints and redirects are chosen by the registry, so aiohttp must
+    not follow them on its own: that would also lead to plain-HTTP URLs, e.g.
+    of devices in the home network. The timeout covers all redirects together.
+    """
+    headers = dict(headers or {})
+    try:
+        target = URL(url)
+        if params:
+            target = target.update_query(params)
+        async with asyncio.timeout(timeout):
+            for _ in range(REGISTRY_MAX_REDIRECTS + 1):
+                if target.scheme != "https" or not target.host:
+                    raise RegistryError(f"Not an HTTPS address: {target}")
+                async with session.get(
+                    target, headers=headers, allow_redirects=False
+                ) as resp:
+                    location = resp.headers.get("Location")
+                    if resp.status not in (301, 302, 303, 307, 308) or not location:
+                        return _Response(resp.status, resp.headers, await resp.read())
+                redirected = target.join(URL(location))
+                if redirected.origin() != target.origin():
+                    headers.pop("Authorization", None)
+                target = redirected
+    except ValueError as err:
+        raise RegistryError(f"Invalid address from the registry: {err}") from err
+    raise RegistryError(f"Too many redirects from {url}")
+
+
 async def _async_get_bearer_token(
     session: aiohttp.ClientSession, realm: str, service: str | None, repository: str, timeout: int
 ) -> str:
     params = {"scope": f"repository:{repository}:pull"}
     if service:
         params["service"] = service
-    client_timeout = aiohttp.ClientTimeout(total=timeout)
-    async with session.get(realm, params=params, timeout=client_timeout) as resp:
-        if resp.status != 200:
-            raise RegistryError(f"Token request to {realm} failed ({resp.status})")
-        data = await resp.json()
+    resp = await _async_get(session, realm, timeout, params=params)
+    if resp.status != 200:
+        raise RegistryError(f"Token request to {realm} failed ({resp.status})")
+    data = resp.json()
     token = data.get("token") or data.get("access_token")
     if not token:
         raise RegistryError(f"No access token in the response from {realm}")
@@ -129,16 +188,14 @@ async def async_get_remote_digest(
         headers["Authorization"] = f"Bearer {token}"
 
     manifest_url = f"https://{api_host}/v2/{image.repository}/manifests/{image.tag}"
-    client_timeout = aiohttp.ClientTimeout(total=timeout)
-    async with session.get(manifest_url, headers=headers, timeout=client_timeout) as resp:
-        if resp.status != 200:
-            raise RegistryError(
-                f"Manifest request for {image.repository}:{image.tag} failed "
-                f"({resp.status})"
-            )
-        digest = resp.headers.get("Docker-Content-Digest")
-        content_type = resp.headers.get("Content-Type", "")
-        body = await resp.json()
+    resp = await _async_get(session, manifest_url, timeout, headers=headers)
+    if resp.status != 200:
+        raise RegistryError(
+            f"Manifest request for {image.repository}:{image.tag} failed ({resp.status})"
+        )
+    digest = resp.headers.get("Docker-Content-Digest")
+    content_type = resp.headers.get("Content-Type", "")
+    body = resp.json()
 
     if digest is None:
         raise RegistryError("Registry did not send a Docker-Content-Digest header")
@@ -149,24 +206,17 @@ async def async_get_remote_digest(
 async def _async_discover_auth(
     session: aiohttp.ClientSession, api_host: str, timeout: int
 ) -> tuple[str | None, str | None]:
-    client_timeout = aiohttp.ClientTimeout(total=timeout)
-    async with session.get(f"https://{api_host}/v2/", timeout=client_timeout) as resp:
-        if resp.status == 200:
-            return None, None
-        if resp.status != 401:
-            raise RegistryError(f"Registry {api_host} not reachable ({resp.status})")
-        challenge = resp.headers.get("WWW-Authenticate", "")
+    resp = await _async_get(session, f"https://{api_host}/v2/", timeout)
+    if resp.status == 200:
+        return None, None
+    if resp.status != 401:
+        raise RegistryError(f"Registry {api_host} not reachable ({resp.status})")
+    challenge = resp.headers.get("WWW-Authenticate", "")
 
     match = _WWW_AUTHENTICATE_RE.search(challenge)
     if not match:
         raise RegistryError(f"Couldn't parse the auth challenge from {api_host}")
-    realm = match.group("realm")
-    # The realm comes from the registry's response; only follow it over
-    # HTTPS so a registry can't point Home Assistant at plain-HTTP (e.g.
-    # internal) URLs.
-    if not realm.lower().startswith("https://"):
-        raise RegistryError(f"Auth endpoint of {api_host} is not HTTPS: {realm}")
-    return realm, match.group("service")
+    return match.group("realm"), match.group("service")
 
 
 async def async_check_for_update(
