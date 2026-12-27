@@ -6,9 +6,50 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-27
+
+Viele Ideen dieser Version stammen aus dem Fork von Graham Crockford
+(badgerwithagun), ebenso die englische README. Vielen Dank!
+
 ### Hinzugefügt
 
+- **Updates laufen unabhängig von der SSH-Verbindung** als eigene systemd-Unit auf
+  dem Server. Bricht die Verbindung ab oder startet Home Assistant neu, läuft das
+  Update zu Ende, das Ergebnis wird nachgemeldet und ein angeforderter Neustart
+  nachgeholt. Benötigt die neue sudoers-Regel aus der README, sonst läuft das
+  Update wie bisher in der SSH-Sitzung.
+- **Schlüsseldatei**: Statt den privaten Schlüssel einzufügen, kann der Pfad zu
+  einer Datei angegeben werden. Der Schlüssel wird dann nicht in Home Assistant
+  gespeichert.
 - Die README gibt es jetzt auch auf Englisch (`README.en.md`).
+
+### Geändert
+
+- Der Fingerabdruck des SSH-Hostschlüssels wird in einem eigenen Schritt
+  bestätigt, mit dem passenden Befehl zum Vergleichen. Eingegebene Zugangsdaten
+  bleiben dabei erhalten.
+
+### Behoben
+
+- **Startzeit in LXC-Containern**: „Letzter Start“ zeigte die Startzeit des Hosts,
+  und Neustarts wurden als fehlgeschlagen gemeldet.
+- **Kernel-Vergleich** bei Debian 13, Backports und Raspberry Pi OS: Ein Kernel einer
+  anderen Variante (z. B. `cloud-amd64`, `rpi-v8`) löste einen dauerhaften
+  Neustart-Hinweis aus.
+- Die Sudo-Prüfung beim Einrichten schlug mit der in der README empfohlenen
+  sudoers-Regel fehl.
+
+### Sicherheit
+
+- **Engere sudoers-Regel in der README, bitte auf den Servern übernehmen.** Die
+  bisherige Empfehlung erlaubte über Optionen von `apt-get` beliebige Befehle als
+  root. Die neue Regel erlaubt nur die Befehle, die die Integration ausführt.
+- Schon beim Hinzufügen eines Servers muss der Hostschlüssel bestätigt werden,
+  bevor Zugangsdaten gesendet werden. Bisher wurde er beim ersten Mal ungeprüft
+  übernommen.
+- Die Aktion `run_maintenance` dürfen nur noch Administratoren ausführen.
+  Automationen sind nicht betroffen, wohl aber Skripte, die andere Benutzer starten.
+- Weiterleitungen von Container-Registries werden nur noch über HTTPS verfolgt.
 
 ## [0.10.1] - 2026-12-26
 

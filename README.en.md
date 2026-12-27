@@ -38,6 +38,7 @@ English. Log messages are always in English.
 - [Troubleshooting](#troubleshooting)
 - [Add-on vs. integration](#add-on-vs-integration)
 - [Contributing](#contributing)
+- [Thanks](#thanks)
 - [Legal & AI notice](#legal--ai-notice)
 
 ## Entities (per server)
@@ -50,7 +51,7 @@ English. Log messages are always in English.
 | `button.<server>_update_and_reboot` | button | As above, then reboots the server |
 | `button.<server>_reboot` | button | Reboots the server **without** installing updates first |
 | `binary_sensor.<server>_reachable` | binary_sensor | Whether the last check reached the server over SSH. Stays available when the server is down (then "off"). Attribute: `rebooting` |
-| `sensor.<server>_last_boot` | sensor | Time of the last boot (from `/proc/stat`) |
+| `sensor.<server>_last_boot` | sensor | Time of the last boot (calculated from the uptime, also in LXC containers) |
 | `sensor.<server>_services_to_restart` | sensor | Only with `needrestart`: number of services using outdated libraries. Attributes: `services`, `excluded_services` |
 | `button.<server>_restart_services` | button | Only with `needrestart`: restarts those services (see below) |
 | `binary_sensor.<server>_autostart_guests_stopped` | binary_sensor | Proxmox VE only: on while guests with "Start at boot" are not running. Attribute: `guests` |
@@ -263,6 +264,10 @@ actions:
         {% endfor %}
 ```
 
+Only administrators may run this action. That doesn't apply to automations, but
+it does to scripts started by a user without administrator rights. The update and
+reboot buttons are not affected.
+
 Fields of the summary: `server`, `packages_updated`, `containers_updated`,
 `images_pruned`, `services_restarted`, `reboot_required`, `rebooted`, `error`.
 
@@ -437,8 +442,8 @@ is on a single page, so if the connection test fails you can correct individual
 fields and submit again without starting over:
 
 - **Name, host/IP, SSH port, username**
-- **Password** and/or **private SSH key** (at least one of them is required; if
-  a key is given, it is preferred)
+- **Password** and/or **private SSH key**, pasted or as the path to a key file
+  (at least one of them is required; if a key is given, it is preferred)
 - **Sudo**: whether to run commands with `sudo` (usually needed for updates and
   reboots, except when logging in as `root`), and optionally a sudo password
 
@@ -456,6 +461,15 @@ is protected by a passphrase, enter it in the "Key passphrase" field, otherwise
 leave that empty. The matching public key must already be in the target server's
 `~/.ssh/authorized_keys` for the given user.
 
+**A key file instead of pasting**: alternatively, enter the path to a key file on
+the Home Assistant system; relative paths start at the configuration folder. The
+file is read on every connection, so the key doesn't end up in Home Assistant's
+storage and can be replaced without reconfiguring anything. If the file is in the
+configuration folder, it is included in its backups.
+
+After submitting, a separate step shows the server's fingerprint (see
+[SSH host key](#ssh-host-key)).
+
 If the connection test fails, the form shows the specific error (e.g. timeout,
 wrong password, invalid key) and keeps all values already entered.
 
@@ -467,7 +481,7 @@ If the host/IP, port, user, password, key or sudo settings change, you don't
 have to delete the server: Settings → Devices & services → Server Updater → menu
 (⋮) of the entry → **"Reconfigure"**. The fields for password, key, passphrase
 and sudo password are empty there; **leaving them empty keeps the stored
-value**. The connection is tested before saving; entities, history and
+value**. Only the path to the key file is shown; clearing it removes it. The connection is tested before saving; entities, history and
 automations are kept.
 
 If the login is rejected later (e.g. because the password was changed on the
@@ -476,22 +490,22 @@ Devices & services), where you can correct the credentials directly.
 
 ### SSH host key
 
-On the first connection the integration remembers the server's SSH host key
-(trust on first use; existing entries at the first check after updating to
-0.7.0). After that, every connection with a different host key is refused
-**before** any passwords are sent. This protects against man-in-the-middle
-attacks, and against sending credentials to the wrong machine when an IP address
-has been reassigned.
-
-If the key changed for a legitimate reason (reinstallation, or the new IP points
-to another server), reauthentication and "Reconfigure" show the **fingerprint**
-of the new key. Compare it on the server, e.g.:
+When you add a server, the integration shows the **fingerprint** of its SSH host
+key. Compare it with the output of the command shown along with it on the server,
+e.g.:
 
 ```bash
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
-and only tick "Trust the new host key" if it matches.
+and only confirm if it matches. No credentials are sent before that. Entries from
+versions before 0.7.0 remember the key at their first check.
+
+After that, every connection with a different host key is refused **before** any
+passwords are sent. This protects against man-in-the-middle attacks, and against
+sending credentials to the wrong machine when an IP address has been reassigned.
+If the key changed for a legitimate reason (reinstallation, or the new IP points to
+another server), reauthentication and "Reconfigure" ask in the same way.
 
 In the options of each config entry you can change the polling interval
 (default: 6 hours) and whether `apt-get update` runs before each check.
@@ -505,28 +519,47 @@ There are two ways to provide it:
 The password is passed with `sudo -S` for every privileged command.
 
 **Option B: NOPASSWD in sudoers (recommended)**
-Leave the sudo password field empty and create a narrow sudoers entry on the
-server instead, e.g. with `visudo -f /etc/sudoers.d/ha-server-updater`:
+Leave the sudo password field empty and instead allow exactly the commands the
+integration runs. Enter this with `visudo -f /etc/sudoers.d/ha-server-updater`,
+and replace `ha_updater` in the last line with the username configured in Home
+Assistant:
 
 ```
-ha_updater ALL=(root) NOPASSWD: /usr/bin/apt-get, /usr/sbin/reboot
+# Updates and reboot
+Cmnd_Alias HA_UPDATE = /usr/bin/apt-get --version, \
+    /usr/bin/apt-get update -qq, \
+    /usr/bin/apt-get update -qq -o Acquire\:\:http\:\:No-Cache\=true, \
+    /usr/bin/systemd-run --quiet --unit\=server-updater-upgrade.service --property\=RemainAfterExit\=yes --property\=KillMode\=process --setenv\=DEBIAN_FRONTEND\=noninteractive --setenv\=LC_ALL\=C.UTF-8 /usr/bin/apt-get -y -o Dpkg\:\:Options\:\:\=--force-confold dist-upgrade, \
+    /usr/bin/systemctl stop server-updater-upgrade.service, \
+    /usr/bin/systemctl reset-failed server-updater-upgrade.service, \
+    /usr/bin/journalctl --unit\=server-updater-upgrade.service --lines\=20 --output\=cat --no-pager, \
+    /usr/bin/apt-get -y -o Dpkg\:\:Options\:\:\=--force-confold dist-upgrade, \
+    /usr/sbin/reboot ""
+# Services using outdated libraries (only with needrestart)
+Cmnd_Alias HA_SERVICES = /usr/sbin/needrestart -b, /usr/bin/systemctl restart *
+# Checking autostart guests (Proxmox VE only)
+Cmnd_Alias HA_PROXMOX = /usr/bin/pvesh get *
+
+ha_updater ALL=(root) NOPASSWD: HA_UPDATE, HA_SERVICES, HA_PROXMOX
 ```
 
-Depending on the features you use, also add:
+Lines you don't need can stay, or be removed together with their name in the
+last line. If a permission is missing, that feature stays empty or reports an
+error; everything else keeps working.
 
-| Feature | Command |
-|---|---|
-| Docker (inventory, install, restart/start/stop, pruning images) | `/usr/bin/docker` |
-| Services using outdated libraries | `/usr/sbin/needrestart`, `/usr/bin/systemctl restart *` |
-| Proxmox VE: checking autostart guests | `/usr/bin/pvesh` |
+`sudo-rs` (the default in newer Ubuntu releases) doesn't support the wildcard `*`
+in arguments. Restarting services requires a sudo password there (option A);
+everything else works with this rule.
 
-`docker` can also be allowed through the `docker` group. If a permission is
-missing, that feature stays empty or reports an error; everything else keeps
-working.
+> **Please replace the rule from versions before 0.11.0.** The former
+> recommendation `NOPASSWD: /usr/bin/apt-get, /usr/sbin/reboot` still works, but
+> options of `apt-get` let the user run any command as root with it. Also,
+> updates then don't run independently of the SSH connection (see
+> [Technical background](#technical-background)).
 
-Replace `ha_updater` with the username configured in Home Assistant. This gives
-the SSH user passwordless root access for `apt-get` and `reboot` only, instead
-of full sudo access.
+**Docker** (inventory, install, restart/start/stop, pruning images) additionally
+needs `/usr/bin/docker` in the last line, or membership in the `docker` group.
+Both amount to full root access.
 
 ## Requirements on the target server
 
@@ -544,7 +577,8 @@ of full sudo access.
   unrestricted `NOPASSWD: ALL`.
 - As usual, Home Assistant stores the credentials in its configuration storage.
   When reconfiguring, stored passwords/keys are not sent back to the interface.
-- The SSH host key is stored at the first connection and checked from then on (see [SSH host key](#ssh-host-key)). Only the credentials entered in
+- The SSH host key is confirmed when adding a server and checked on every
+  connection from then on (see [SSH host key](#ssh-host-key)). Only the credentials entered in
   the integration are used: no keys, SSH agent or `~/.ssh/config` of the Home
   Assistant host.
 - Values from the target server (container, image, Compose and service names) are
@@ -557,6 +591,15 @@ over SSH ([asyncssh](https://asyncssh.readthedocs.io/)); it doesn't keep a
 permanent connection. Since Debian, Ubuntu and Proxmox VE are all based on
 `apt`, the same commands are used for all three (`apt list --upgradable`,
 `apt-get dist-upgrade`, `/var/run/reboot-required`).
+
+On the server, updates run as a systemd unit of their own,
+`server-updater-upgrade.service`, and therefore independently of the SSH
+connection. If that breaks or Home Assistant restarts, the update still runs to
+completion; the integration reconnects and reports the result. For "Update and
+reboot", the reboot is made up for as well, provided the update was started no
+more than two hours ago. An interrupted maintenance action, however, is not
+continued. Without systemd or the required sudo permission, the update runs in
+the SSH session, as it did up to 0.10.
 
 ## Troubleshooting
 
@@ -589,6 +632,13 @@ permanent connection. Since Debian, Ubuntu and Proxmox VE are all based on
   or no internet access on the target server
 - You can turn it off in the options of the config entry ("Refresh package list
   before each check")
+
+**"The upgrade was interrupted"**
+- The server was restarted, or the update was ended there, before it was
+  finished. Run `sudo dpkg --configure -a` on the server, then start the update
+  again
+- `journalctl --unit=server-updater-upgrade.service` shows the output of the last
+  update
 
 **The update/reboot button doesn't visibly react**
 - The operation deliberately runs in the background (it can take several minutes
@@ -658,6 +708,16 @@ Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) (in German) fo
 the development setup, tests and the release process. Changes are recorded in
 [CHANGELOG.md](CHANGELOG.md). Please report security issues as described in
 [SECURITY.md](SECURITY.md).
+
+## Thanks
+
+Many thanks to Graham Crockford
+([badgerwithagun](https://github.com/badgerwithagun)) for most of the translation,
+this English README and developing the integration further in a
+[fork](https://github.com/badgerwithagun/ha-server-updater). The ideas for much of
+what is new in 0.11.0 come from there, too: confirming the host key, updates
+independent of the SSH connection, the narrow sudoers rule, key files and several
+fixes.
 
 ## Legal & AI notice
 
