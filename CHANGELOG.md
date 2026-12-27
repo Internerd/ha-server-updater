@@ -6,6 +6,10 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- Die README gibt es jetzt auch auf Englisch (`README.en.md`).
+
 ### Sicherheit
 
 - Beim Hinzufügen eines Servers wird der Fingerabdruck seines SSH-Hostschlüssels
