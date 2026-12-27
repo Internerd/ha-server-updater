@@ -286,3 +286,40 @@ async def test_restartable_services_alone_need_no_reboot(hass, servers) -> None:
     entry, _ = await setup_server(hass, servers, fake=fake)
     assert hass.states.get("binary_sensor.srv_reboot_required").state == STATE_OFF
     assert _issue(hass, entry) is None
+
+
+async def test_boot_time_is_steady(hass, servers, freezer) -> None:
+    """Calculated from the uptime, so it varies by some seconds between checks."""
+    entry, fake = await setup_server(hass, servers)
+    coordinator = hass.data[DOMAIN][entry.entry_id]["apt"]
+    before = hass.states.get("sensor.srv_last_boot").state
+    fake.btime += 3
+    await coordinator.async_refresh()
+    assert hass.states.get("sensor.srv_last_boot").state == before
+    # Restarted by someone else.
+    fake.btime += 3600
+    await coordinator.async_refresh()
+    assert hass.states.get("sensor.srv_last_boot").state != before
+
+
+async def test_container_restarted_soon_after_its_last_start(hass, servers, freezer) -> None:
+    """Containers boot within seconds, so the new boot time is close to the old one."""
+    fake = FakeServer()
+    fake.btime = dt_util.utcnow().timestamp() - 15
+    await setup_server(hass, servers, fake=fake)
+    events = async_capture_events(hass, EVENT_SERVER_UPDATER)
+    await hass.services.async_call("button", "press", {"entity_id": "button.srv_reboot"}, blocking=True)
+    await _advance(hass, freezer, 181)
+    assert [e["success"] for e in _reboot_events(events)] == [True]
+
+
+async def test_varying_uptime_is_no_reboot(hass, servers, freezer) -> None:
+    fake = FakeServer()
+    fake.reboot_ignored = True
+    await setup_server(hass, servers, fake=fake)
+    events = async_capture_events(hass, EVENT_SERVER_UPDATER)
+    await hass.services.async_call("button", "press", {"entity_id": "button.srv_reboot"}, blocking=True)
+    fake.btime += 2
+    for _ in range(16):
+        await _advance(hass, freezer, 61)
+    assert [e["success"] for e in _reboot_events(events)] == [False]

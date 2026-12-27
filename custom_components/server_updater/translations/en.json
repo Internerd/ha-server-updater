@@ -18,9 +18,13 @@
           "username": "Username",
           "password": "SSH password (optional if a key is used)",
           "private_key": "Private SSH key (optional if a password is used)",
+          "private_key_file": "Path to a key file (instead of pasting the key)",
           "private_key_passphrase": "Key passphrase (only if the key has one)",
           "use_sudo": "Run commands with sudo",
           "sudo_password": "Sudo password (leave empty for NOPASSWD or root login)"
+        },
+        "data_description": {
+          "private_key_file": "File on the Home Assistant system, relative paths start at the configuration folder. The key is read on every connection and not stored in Home Assistant."
         }
       },
       "opnsense": {
@@ -45,10 +49,13 @@
           "username": "Username",
           "password": "SSH password (optional if a key is used)",
           "private_key": "Private SSH key (optional if a password is used)",
+          "private_key_file": "Path to a key file (instead of pasting the key)",
           "private_key_passphrase": "Key passphrase (only if the key has one)",
           "use_sudo": "Run commands with sudo",
-          "sudo_password": "Sudo password (leave empty for NOPASSWD or root login)",
-          "accept_new_host_key": "Trust the new host key (fingerprint verified)"
+          "sudo_password": "Sudo password (leave empty for NOPASSWD or root login)"
+        },
+        "data_description": {
+          "private_key_file": "File on the Home Assistant system, relative paths start at the configuration folder. The key is read on every connection and not stored in Home Assistant."
         }
       },
       "reauth_confirm": {
@@ -58,10 +65,27 @@
           "username": "Username",
           "password": "SSH password (optional if a key is used)",
           "private_key": "Private SSH key (optional if a password is used)",
+          "private_key_file": "Path to a key file (instead of pasting the key)",
           "private_key_passphrase": "Key passphrase (only if the key has one)",
           "use_sudo": "Run commands with sudo",
-          "sudo_password": "Sudo password (leave empty for NOPASSWD or root login)",
-          "accept_new_host_key": "Trust the new host key (fingerprint verified)"
+          "sudo_password": "Sudo password (leave empty for NOPASSWD or root login)"
+        },
+        "data_description": {
+          "private_key_file": "File on the Home Assistant system, relative paths start at the configuration folder. The key is read on every connection and not stored in Home Assistant."
+        }
+      },
+      "new_host_key": {
+        "title": "Confirm the server",
+        "description": "**{host}** presents this SSH host key:\n\n`{fingerprint}`\n\nTo compare it, run this on the server:\n\n`{command}`\n\nCredentials are only sent after you confirm.",
+        "data": {
+          "accept_new_host_key": "The fingerprint matches, trust this server"
+        }
+      },
+      "changed_host_key": {
+        "title": "Different host key",
+        "description": "**Warning:** **{host}** presents a different SSH host key than before:\n\n`{fingerprint}`\n\nThat is normal if the server was reinstalled or the address now belongs to another server. Otherwise someone could be intercepting the connection.\n\nTo compare it, run this on the server:\n\n`{command}`\n\nCredentials are only sent after you confirm.",
+        "data": {
+          "accept_new_host_key": "The fingerprint matches, trust this server"
         }
       },
       "reconfigure_opnsense": {
@@ -88,9 +112,10 @@
     },
     "error": {
       "cannot_connect": "Failed to connect: {error}",
-      "auth_required": "Please provide either a password or a private key.",
+      "auth_required": "Please enter a password, a private key or a key file.",
+      "key_and_key_file": "Please either paste the key or enter the path to its file, not both.",
+      "host_key_not_accepted": "Please compare and confirm the fingerprint. If it doesn't match, close this dialog.",
       "invalid_auth": "Login rejected: {error}",
-      "host_key_changed": "The server's SSH host key has changed. New fingerprint: {fingerprint}. Compare it on the server with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` (or the matching key type) and only if it matches tick \"Trust the new host key\" and submit again.",
       "already_configured": "Another entry already uses this host, port and user."
     },
     "abort": {
@@ -235,6 +260,9 @@
     "invalid_private_key": {
       "message": "Invalid private key ({error}). Please paste the entire contents of the private key file, including the -----BEGIN...-----/-----END...----- lines."
     },
+    "key_file_unreadable": {
+      "message": "Key file {path} can't be read: {error}"
+    },
     "invalid_stored_host_key": {
       "message": "The stored host key for {host} is invalid ({error})"
     },
@@ -254,10 +282,22 @@
       "message": "“{command}” failed: {error}"
     },
     "sudo_check_failed": {
-      "message": "The sudo check failed. Please check the sudo password or the NOPASSWD configuration."
+      "message": "The sudo check failed. Please check the sudo password or the NOPASSWD rule for apt-get (see README)."
     },
     "package_download_failed": {
       "message": "The package source doesn't serve some packages (the mirror is probably being synchronized), even after another apt-get update. Nothing was installed, please try again later. Details: {error}"
+    },
+    "upgrade_already_running": {
+      "message": "An upgrade that wasn't started from here is already running on {host}. Please try again later."
+    },
+    "upgrade_interrupted": {
+      "message": "The upgrade of {host} was interrupted before it finished, e.g. by a restart of the server. Please run `sudo dpkg --configure -a` on the server and then start the update again."
+    },
+    "upgrade_connection_lost": {
+      "message": "The connection to {host} was lost during the upgrade. It continues there, and its result follows as soon as the server can be reached again."
+    },
+    "upgrade_still_running": {
+      "message": "The upgrade of {host} is taking unusually long and is still running. Its result follows with one of the next checks."
     },
     "docker_inspect_unreadable": {
       "message": "The response of 'docker inspect' is unreadable: {error}"
