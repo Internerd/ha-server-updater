@@ -6,6 +6,8 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-28
+
 ### Hinzugefügt
 
 - **Windows Server** (2019, 2022 und 2025, mit und ohne Domäne): Windows-Updates
