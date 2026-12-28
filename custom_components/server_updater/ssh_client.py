@@ -38,6 +38,9 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# Labels Docker Compose sets on the containers it creates.
+COMPOSE_LABEL_PREFIX = "com.docker.compose."
+
 
 # sudoers rules can allow exactly this command: nothing in it varies.
 # RemainAfterExit keeps the result until it was read, and KillMode leaves
@@ -260,7 +263,8 @@ class DockerContainerInfo:
     """A running Docker container and its image's known provenance.
 
     `labels` holds the image's labels merged with the container's own
-    labels (the latter win on conflicts).
+    labels (the latter win on conflicts). com.docker.compose.* labels come
+    from the container only.
     """
 
     id: str
@@ -914,9 +918,16 @@ class ServerConnection:
             # Docker Compose sets its com.docker.compose.* labels on the
             # container, not on the image, while OCI labels such as
             # org.opencontainers.image.source live on the image. Merge both,
-            # with container labels taking precedence.
+            # with container labels taking precedence. Compose labels are
+            # taken from the container only: they choose the compose files
+            # run with sudo, and an image's author must not choose those.
+            image_labels = {
+                key: value
+                for key, value in info.get("labels", {}).items()
+                if not key.startswith(COMPOSE_LABEL_PREFIX)
+            }
             labels = {
-                **info.get("labels", {}),
+                **image_labels,
                 **((entry.get("Config") or {}).get("Labels") or {}),
             }
             containers.append(

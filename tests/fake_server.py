@@ -25,6 +25,7 @@ class FakeContainer:
     restart_policy: str = "unless-stopped"
     digest: str | None = "sha256:" + "a" * 64
     labels: dict[str, str] = field(default_factory=dict)
+    image_labels: dict[str, str] = field(default_factory=dict)
     id: str = ""
 
     def __post_init__(self) -> None:
@@ -296,7 +297,7 @@ class FakeServer:
         repo = ref.split(":")[0]
         return _ok(json.dumps([{
             "RepoDigests": [f"{repo}@{c.digest}"] if c.digest else [],
-            "Config": {"Labels": {"org.opencontainers.image.source": f"https://example.com/{repo}"}},
+            "Config": {"Labels": {"org.opencontainers.image.source": f"https://example.com/{repo}", **c.image_labels}},
         }]))
 
     def _docker_states(self, m):

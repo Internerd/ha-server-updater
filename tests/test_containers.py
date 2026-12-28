@@ -165,6 +165,27 @@ async def test_compose_update(hass, servers, registry) -> None:
     assert [(e.data["action"], e.data["success"]) for e in events] == [("container_update", True)]
 
 
+async def test_compose_labels_only_from_container(hass, servers, registry) -> None:
+    # A container started without Compose, whose image carries Compose labels
+    # naming a compose file that exists on the server: the image must not
+    # choose a compose file to run with sudo.
+    fake = FakeServer()
+    fake.docker = True
+    fake.containers = [FakeContainer("planted", "evil:1", image_labels=dict(COMPOSE_LABELS))]
+    fake.compose_files = {"/srv/caddy/compose.yml"}
+    registry["evil:1"] = "sha256:" + "b" * 64
+    await setup_server(hass, servers, fake=fake)
+
+    coordinator = next(iter(hass.data[DOMAIN].values()))["docker"]
+    status = coordinator.containers["planted"]
+    assert status.compose_service is None
+    assert status.compose_config_files == []
+    assert not status.compose_installable
+    assert "com.docker.compose.service" not in status.container.labels
+    assert status.container.labels["org.opencontainers.image.source"] == "https://example.com/evil"
+    assert not fake.commands_matching(r"docker compose")
+
+
 async def test_container_devices_linked_to_server(hass, servers, registry) -> None:
     from homeassistant.helpers import device_registry as dr
 
