@@ -6,6 +6,7 @@ windows.py needs from it are replaced here.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import subprocess
 import sys
@@ -47,6 +48,9 @@ _module("server_updater")
 sys.modules["server_updater"].__path__ = [str(COMPONENT)]
 
 from server_updater import windows  # noqa: E402
+
+logging.basicConfig()
+logging.getLogger("server_updater").setLevel(logging.DEBUG)
 
 
 async def expect(key: str, coroutine) -> None:
