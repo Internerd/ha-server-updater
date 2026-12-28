@@ -12,6 +12,13 @@ import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
+DEFENDER_SIGNATURES = "e0789628-ce08-4437-be74-2495b842f43b"
+EVERYTHING = r"""
+$found = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher().Search('IsInstalled=0')
+ConvertTo-Json -Compress -Depth 4 @{ code = $found.ResultCode; all = @(foreach ($u in $found.Updates) {
+    @{ title = $u.Title; optional = $u.BrowseOnly; hidden = $u.IsHidden; type = $u.Type; size = $u.MaxDownloadSize
+       categories = @(foreach ($c in $u.Categories) { $c.Name }) } }) }
+"""
 COMPONENT = Path(__file__).parent.parent / "custom_components" / "server_updater"
 
 
@@ -91,6 +98,15 @@ async def main() -> None:
     # Nothing has been started yet.
     await expect("windows_update_interrupted", connect().async_finish_upgrade())
 
+    # Runners are up to date except for what is left out on purpose, so let
+    # those small updates in to have something to install.
+    for name in ("_CHECK_SCRIPT", "_INSTALL_SCRIPT"):
+        script = getattr(windows, name)
+        assert DEFENDER_SIGNATURES in script
+        setattr(windows, name, script.replace(DEFENDER_SIGNATURES, "none"))
+    available = await connect().async_check_updates()
+    print("including signatures:", available.packages)
+
     windows.INSTALL_POLL_INTERVAL = 5
     started = time.time()
     try:
@@ -103,6 +119,7 @@ async def main() -> None:
     print(f"installation took {time.time() - started:.0f} s")
     assert pending == [True, False]
     print("afterwards:", await connect().async_check_updates())
+    print(await connect()._async_run("everything", EVERYTHING, 600))
 
 
 asyncio.run(main())
