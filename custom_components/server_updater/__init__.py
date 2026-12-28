@@ -21,6 +21,8 @@ from .const import (
     OPNSENSE_PLATFORMS,
     PLATFORMS,
     SYSTEM_OPNSENSE,
+    SYSTEM_WINDOWS,
+    WINDOWS_PLATFORMS,
 )
 from .coordinator import ServerUpdaterCoordinator
 from .docker_coordinator import ContainerCoordinator
@@ -62,7 +64,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_config_entry_first_refresh()
 
     docker_coordinator: ContainerCoordinator | None = None
-    if not coordinator.is_opnsense:
+    if coordinator.is_linux:
         docker_coordinator = ContainerCoordinator(
             hass, entry, coordinator.build_connection, update_interval
         )
@@ -80,7 +82,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
         "apt": coordinator,
-        # None for OPNsense.
+        # None for OPNsense and Windows.
         "docker": docker_coordinator,
         # Older Home Assistant only: to tell option changes (reload) from
         # data changes such as pinning the host key (no reload needed).
@@ -98,7 +100,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 def _platforms(entry: ConfigEntry) -> list[str]:
-    return OPNSENSE_PLATFORMS if entry.data.get(CONF_SYSTEM) == SYSTEM_OPNSENSE else PLATFORMS
+    return {
+        SYSTEM_OPNSENSE: OPNSENSE_PLATFORMS,
+        SYSTEM_WINDOWS: WINDOWS_PLATFORMS,
+    }.get(entry.data.get(CONF_SYSTEM), PLATFORMS)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

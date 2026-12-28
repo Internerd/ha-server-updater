@@ -9,8 +9,9 @@
 
 Home Assistant Custom Integration, die Linux-Server (Debian, Ubuntu, Proxmox VE)
 per SSH auf verfügbare Paket-Updates prüft und Updates/Reboots direkt aus
-Home Assistant heraus anstoßen kann. OPNsense-Firewalls lassen sich über deren
-API auf Updates prüfen und aktualisieren (siehe [OPNsense](#opnsense)).
+Home Assistant heraus anstoßen kann. Ebenso Windows-Updates auf
+[Windows Server](#windows-server) über WinRM und Firmware-Updates auf
+[OPNsense](#opnsense)-Firewalls über deren API.
 
 Es lassen sich beliebig viele Server konfigurieren, jeder als eigener
 "Config Entry" mit eigenem Gerät und eigenen Entitäten.
@@ -30,6 +31,7 @@ anderen Sprachen gilt Englisch. Log-Meldungen sind immer auf Englisch.
 - [Proxmox VE: Gäste mit Autostart](#proxmox-ve-gäste-mit-autostart)
 - [Wartungsaktion für Automationen](#wartungsaktion-für-automationen)
 - [Docker-Container-Updates](#docker-container-updates)
+- [Windows Server](#windows-server)
 - [OPNsense](#opnsense)
 - [Installation](#installation)
 - [Einrichtung](#einrichtung)
@@ -243,8 +245,9 @@ Server, nacheinander:
 5. falls kein Neustart folgt: optional veraltete Dienste neu starten
    (`restart_services`, siehe needrestart).
 
-Ohne `servers` werden alle Linux-Server gewartet (OPNsense nicht). Ein Fehler auf einem Server hält
-die anderen nicht auf; am Ende wirft die Aktion einen Fehler mit allen
+Ohne `servers` werden alle Linux-Server gewartet. [Windows-Server](#windows-server)
+müssen ausgewählt werden, OPNsense wird nicht unterstützt. Ein Fehler auf einem
+Server hält die anderen nicht auf; am Ende wirft die Aktion einen Fehler mit allen
 fehlgeschlagenen Servern – oder liefert, mit `response_variable`, eine
 Zusammenfassung pro Server:
 
@@ -386,6 +389,77 @@ vom Zielserver). Für den Installieren-Button zusätzlich: Docker Compose v2
 auf dem Server, und die Compose-Datei muss unter dem Pfad erreichbar sein,
 den Docker sich beim Erstellen des Containers gemerkt hat.
 
+## Windows Server
+
+Windows-Updates suchen und installieren, dazu Neustart, „Neustart
+erforderlich“, „Erreichbar“ und „Letzter Start“. Docker-Funktionen gibt es für
+Windows nicht.
+
+Unterstützt werden **Windows Server 2019, 2022 und 2025**, mit und ohne Domäne.
+Server 2016 dürfte ebenfalls funktionieren, wird aber nicht getestet: Der
+Support durch Microsoft endet am 12. Januar 2027.
+
+Die Integration nutzt WinRM (Windows-Fernverwaltung), das bei Windows Server ab
+Werk aktiv ist. Auf dem Server muss nichts installiert werden. Falls WinRM
+abgeschaltet wurde, in einer PowerShell als Administrator:
+
+```powershell
+Enable-PSRemoting -Force
+```
+
+**Einrichtung**
+
+1. Ein Konto mit Administratorrechten auf dem Server wählen. In einer Domäne am
+   besten ein eigenes Domänenkonto, das auf den gewünschten Servern in der
+   Gruppe „Administratoren“ ist.
+2. In Home Assistant *Integration hinzufügen → Server Updater → Windows Server*
+   wählen. Benutzername: `Benutzer` für ein lokales Konto, `DOMÄNE\Benutzer`
+   oder `benutzer@domäne` für ein Domänenkonto.
+
+**Lokales Konto, aber nicht „Administrator“**: Windows entzieht solchen Konten
+bei der Anmeldung übers Netz die Administratorrechte. Das lässt sich in einer
+PowerShell als Administrator abschalten. Es gilt dann für alle lokalen
+Administratorkonten und alle Fernzugriffe auf diesen Server, daher nur mit
+starken Passwörtern:
+
+```powershell
+New-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System -Name LocalAccountTokenFilterPolicy -Value 1 -PropertyType DWord -Force
+```
+
+**HTTP oder HTTPS**: Auch über HTTP (Port 5985) sind Anmeldung und Inhalte
+verschlüsselt (NTLM). Die Identität des Servers lässt sich aber nur mit HTTPS
+(Port 5986) und einem Zertifikat prüfen, dem Home Assistant vertraut. HTTPS muss
+auf dem Server erst eingerichtet werden. In Domänen, die NTLM verbieten,
+funktioniert die Anmeldung nicht, da Kerberos nicht unterstützt wird.
+
+**Verhalten**
+
+- **Versionen** sind die Build-Nummern von Windows, z. B. `20348.4171`. Nennt
+  ein Update den neuen Build, ist das die neueste Version, sonst steht dort die
+  Anzahl, z. B. `20348.4171 (+1 Update)`. Die Versionshinweise verlinken die
+  KB-Artikel.
+- **Update-Quelle** ist die auf dem Server eingestellte. Ein WSUS gilt also
+  weiterhin; angezeigt wird nur, was dort freigegeben ist.
+- **Nicht angezeigt und nicht installiert** werden Treiber, optionale Updates
+  (auch Vorschau-Updates), Upgrades auf eine neue Windows-Version und die
+  Signaturen von Microsoft Defender, die Windows selbst aktuell hält.
+- **Installation**: Windows erlaubt sie nicht aus einer Fernsitzung heraus. Die
+  Integration legt daher die geplante Aufgabe `HA Server Updater` an, die als
+  SYSTEM läuft und sich danach selbst entfernt. Sie läuft auch weiter, wenn die
+  Verbindung abbricht oder Home Assistant neu startet. Ihr Ergebnis steht in der
+  Registry unter `HKLM\SOFTWARE\HA Server Updater`.
+- **Neustart** nur, wenn er angefordert wird: über die Buttons „Neu starten“
+  und „Aktualisieren und neu starten“, den Reparatur-Hinweis oder die
+  Wartungsaktion. Windows schließt Updates beim Herunterfahren und Starten ab,
+  deshalb wartet die
+  [Neustart-Überwachung](#neustart-überwachung-ereignisse--benachrichtigungen)
+  hier bis zu einer Stunde.
+- **Wartungsaktion**: `run_maintenance` berücksichtigt Windows-Server nur, wenn
+  sie unter `servers` ausgewählt sind. Der Neustart eines Domänencontrollers oder
+  Hyper-V-Hosts betrifft auch andere Systeme und soll nicht nebenbei passieren.
+- Schlägt die Suche fehl, wird die Entität „nicht verfügbar“, statt
+  fälschlich „aktuell“ zu melden.
+
 ## OPNsense
 
 Für OPNsense-Firewalls gibt es bewusst nur das Nötigste: **eine**
@@ -457,7 +531,8 @@ Bei manueller Installation übernimmt HACS keine Update-Benachrichtigungen.
 ## Einrichtung
 
 Einstellungen → Geräte & Dienste → Integration hinzufügen → "Server Updater"
-→ „Linux-Server“ (für Firewalls siehe [OPNsense](#opnsense)).
+→ „Linux-Server“ (siehe auch [Windows Server](#windows-server) und
+[OPNsense](#opnsense)).
 Alle Angaben stehen auf einer einzigen Seite, damit sich bei einem
 fehlgeschlagenen Verbindungstest einzelne Felder korrigieren und erneut
 absenden lassen, ohne von vorne anfangen zu müssen:
@@ -596,8 +671,8 @@ in der Gruppe `docker`. Beides kommt vollem Root-Zugriff gleich.
 
 ## Voraussetzungen auf dem Zielserver
 
-- Debian, Ubuntu oder Proxmox VE (apt-basiert); für Firewalls siehe
-  [OPNsense](#opnsense)
+- Debian, Ubuntu oder Proxmox VE (apt-basiert); siehe auch
+  [Windows Server](#windows-server) und [OPNsense](#opnsense)
 - Erreichbarer SSH-Server
 - `sudo` installiert, sofern `use_sudo` aktiv ist
 - Optional für Docker-Container-Updates: Docker installiert und per SSH

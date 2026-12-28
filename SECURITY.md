@@ -1,7 +1,7 @@
 # Security Policy
 
-Diese Integration verarbeitet SSH-Zugangsdaten (Passwörter, private
-Schlüssel, optional Sudo-Passwörter) und führt privilegierte Befehle auf
+Diese Integration verarbeitet Zugangsdaten für SSH und WinRM (Passwörter,
+private Schlüssel, optional Sudo-Passwörter) und OPNsense und führt privilegierte Befehle auf
 extern konfigurierten Servern aus. Sicherheitsrelevante Meldungen werden
 entsprechend bevorzugt behandelt.
 

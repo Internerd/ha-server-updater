@@ -5,7 +5,7 @@ import logging
 from typing import Any
 
 import voluptuous as vol
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
@@ -29,6 +29,7 @@ from homeassistant.const import (
     CONF_NAME,
     CONF_PASSWORD,
     CONF_PORT,
+    CONF_SSL,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
 )
@@ -63,9 +64,12 @@ from .const import (
     DEFAULT_PORT,
     DEFAULT_REFRESH_APT_CACHE,
     DEFAULT_USE_SUDO,
+    DEFAULT_WINRM_PORT,
+    DEFAULT_WINRM_SSL_PORT,
     DOMAIN,
     MIN_SCAN_INTERVAL_MINUTES,
     SYSTEM_OPNSENSE,
+    SYSTEM_WINDOWS,
 )
 from .coordinator import key_file_path
 from .opnsense import OPNsenseConnection
@@ -79,6 +83,7 @@ from .ssh_client import (
     host_key_fingerprint,
 )
 from .texts import async_error_text
+from .windows import WindowsConnection
 
 # Secrets are never sent back to the form; leaving them empty when
 # reconfiguring keeps the stored value.
@@ -122,7 +127,7 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="user", menu_options=["linux", "opnsense"])
+        return self.async_show_menu(step_id="user", menu_options=["linux", "windows", "opnsense"])
 
     async def async_step_linux(
         self, user_input: dict[str, Any] | None = None
@@ -162,6 +167,8 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
         if entry.data.get(CONF_SYSTEM) == SYSTEM_OPNSENSE:
             return await self.async_step_reconfigure_opnsense()
+        if entry.data.get(CONF_SYSTEM) == SYSTEM_WINDOWS:
+            return await self.async_step_reconfigure_windows()
         if user_input is None:
             self._data = {**entry.data, CONF_NAME: entry.title}
             return self._show_reconfigure_form()
@@ -198,6 +205,8 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         if entry_data.get(CONF_SYSTEM) == SYSTEM_OPNSENSE:
             return await self.async_step_reauth_opnsense()
+        if entry_data.get(CONF_SYSTEM) == SYSTEM_WINDOWS:
+            return await self.async_step_reauth_windows()
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
@@ -290,56 +299,150 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_opnsense(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        errors: dict[str, str] = {}
-        placeholders: dict[str, str] = {}
-        if user_input is not None:
-            data = {**user_input, CONF_SYSTEM: SYSTEM_OPNSENSE}
-            self._data = data
-            await self.async_set_unique_id(self._unique_id(data))
-            self._abort_if_unique_id_configured()
-            errors, placeholders = await self._async_validate_opnsense(data)
-            if not errors:
-                return self.async_create_entry(title=data[CONF_NAME], data=data)
-        return self.async_show_form(
-            step_id="opnsense",
-            data_schema=vol.Schema(
-                {
-                    **self._opnsense_address_fields(self._data),
-                    **self._opnsense_credential_fields(self._data),
-                }
-            ),
-            errors=errors,
-            description_placeholders=placeholders,
+        return await self._async_add_system(
+            SYSTEM_OPNSENSE,
+            user_input,
+            lambda data: {
+                **self._opnsense_address_fields(data),
+                **self._opnsense_credential_fields(data),
+            },
         )
 
     async def async_step_reconfigure_opnsense(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        entry = self._get_reconfigure_entry()
-        return await self._async_change_opnsense(
-            entry,
+        return await self._async_change_system(
+            self._get_reconfigure_entry(),
             "reconfigure_opnsense",
             "reconfigure_successful",
             user_input,
-            self._opnsense_address_fields({**entry.data, CONF_NAME: entry.title, **self._data}),
+            lambda data: {
+                **self._opnsense_address_fields(data),
+                **self._opnsense_credential_fields(data, keep_secrets=True),
+            },
         )
 
     async def async_step_reauth_opnsense(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        return await self._async_change_opnsense(
-            self._get_reauth_entry(), "reauth_opnsense", "reauth_successful", user_input, {}
+        return await self._async_change_system(
+            self._get_reauth_entry(),
+            "reauth_opnsense",
+            "reauth_successful",
+            user_input,
+            lambda data: self._opnsense_credential_fields(data, keep_secrets=True),
         )
 
-    async def _async_change_opnsense(
+    # --- Windows Server ----------------------------------------------------
+
+    async def async_step_windows(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self._async_add_system(
+            SYSTEM_WINDOWS,
+            user_input,
+            lambda data: {
+                **self._windows_address_fields(data),
+                **self._windows_credential_fields(data),
+                **self._windows_tls_fields(data),
+            },
+        )
+
+    async def async_step_reconfigure_windows(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self._async_change_system(
+            self._get_reconfigure_entry(),
+            "reconfigure_windows",
+            "reconfigure_successful",
+            user_input,
+            lambda data: {
+                **self._windows_address_fields(data),
+                **self._windows_credential_fields(data, keep_secrets=True),
+                **self._windows_tls_fields(data),
+            },
+        )
+
+    async def async_step_reauth_windows(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self._async_change_system(
+            self._get_reauth_entry(),
+            "reauth_windows",
+            "reauth_successful",
+            user_input,
+            lambda data: self._windows_credential_fields(data, keep_secrets=True),
+        )
+
+    @staticmethod
+    def _windows_address_fields(data: Mapping[str, Any]) -> dict:
+        return {
+            vol.Required(CONF_NAME, default=data.get(CONF_NAME, "")): TextSelector(),
+            vol.Required(CONF_HOST, default=data.get(CONF_HOST, "")): TextSelector(),
+            vol.Required(CONF_PORT, default=data.get(CONF_PORT, DEFAULT_WINRM_PORT)): vol.All(
+                NumberSelector(
+                    NumberSelectorConfig(min=1, max=65535, mode=NumberSelectorMode.BOX)
+                ),
+                vol.Coerce(int),
+            ),
+        }
+
+    @staticmethod
+    def _windows_credential_fields(data: Mapping[str, Any], keep_secrets: bool = False) -> dict:
+        """User and password; with keep_secrets, the latter starts empty (= unchanged)."""
+        marker = vol.Optional if keep_secrets else vol.Required
+        return {
+            vol.Required(
+                CONF_USERNAME, default=data.get(CONF_USERNAME, "Administrator")
+            ): TextSelector(),
+            marker(
+                CONF_PASSWORD, default="" if keep_secrets else data.get(CONF_PASSWORD, "")
+            ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+        }
+
+    @staticmethod
+    def _windows_tls_fields(data: Mapping[str, Any]) -> dict:
+        return {
+            vol.Required(CONF_SSL, default=data.get(CONF_SSL, False)): BooleanSelector(),
+            vol.Required(
+                CONF_VERIFY_SSL, default=data.get(CONF_VERIFY_SSL, True)
+            ): BooleanSelector(),
+        }
+
+    # --- OPNsense and Windows Server ---------------------------------------
+
+    async def _async_add_system(
+        self,
+        system: str,
+        user_input: dict[str, Any] | None,
+        fields: Callable[[Mapping[str, Any]], dict],
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        if user_input is not None:
+            data = {**user_input, CONF_SYSTEM: system}
+            self._data = data
+            await self.async_set_unique_id(self._unique_id(data))
+            self._abort_if_unique_id_configured()
+            errors, placeholders = await self._async_validate_system(data)
+            if not errors:
+                return self.async_create_entry(title=data[CONF_NAME], data=data)
+        return self.async_show_form(
+            step_id=system,
+            data_schema=vol.Schema(fields(self._data)),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
+    async def _async_change_system(
         self,
         entry: ConfigEntry,
         step_id: str,
         reason: str,
         user_input: dict[str, Any] | None,
-        address_fields: dict,
+        fields: Callable[[Mapping[str, Any]], dict],
     ) -> ConfigFlowResult:
-        """Change an existing firewall; empty key/secret keep the stored value."""
+        """Change an existing system; empty secrets keep the stored value."""
         errors: dict[str, str] = {}
         placeholders: dict[str, str] = {"name": entry.title}
         if user_input is not None:
@@ -349,7 +452,7 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
             if self._unique_id_taken(unique_id, entry):
                 errors["base"] = "already_configured"
             else:
-                errors, extra = await self._async_validate_opnsense(data)
+                errors, extra = await self._async_validate_system(data)
                 placeholders.update(extra)
             if not errors:
                 return self.async_update_reload_and_abort(
@@ -362,12 +465,7 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id=step_id,
             data_schema=vol.Schema(
-                {
-                    **address_fields,
-                    **self._opnsense_credential_fields(
-                        self._data or entry.data, keep_secrets=True
-                    ),
-                }
+                fields({**entry.data, CONF_NAME: entry.title, **self._data})
             ),
             errors=errors,
             description_placeholders=placeholders,
@@ -402,13 +500,21 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
             ): BooleanSelector()
         }
 
-    async def _async_validate_opnsense(
+    async def _async_validate_system(
         self, data: Mapping[str, Any]
     ) -> tuple[dict[str, str], dict[str, str]]:
+        connection: OPNsenseConnection | WindowsConnection
+        if data[CONF_SYSTEM] == SYSTEM_WINDOWS:
+            wrong_port = DEFAULT_WINRM_PORT if data[CONF_SSL] else DEFAULT_WINRM_SSL_PORT
+            if data[CONF_PORT] == wrong_port:
+                return {CONF_PORT: "winrm_port_mismatch"}, {}
+            connection = WindowsConnection(self.hass, data)
+        else:
+            connection = OPNsenseConnection.from_data(self.hass, data)
         # Not loaded yet when the first server is added.
         await async_load_integrations(self.hass, {DOMAIN})
         try:
-            await OPNsenseConnection.from_data(self.hass, data).async_test_connection()
+            await connection.async_test_connection()
         except ServerAuthError as err:
             return {"base": "invalid_auth"}, {"error": async_error_text(self.hass, err)}
         except ServerUpdaterError as err:
@@ -419,8 +525,8 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @staticmethod
     def _unique_id(data: Mapping[str, Any]) -> str:
-        if data.get(CONF_SYSTEM) == SYSTEM_OPNSENSE:
-            return f"{data[CONF_HOST]}:{data[CONF_PORT]}:{SYSTEM_OPNSENSE}"
+        if system := data.get(CONF_SYSTEM):
+            return f"{data[CONF_HOST]}:{data[CONF_PORT]}:{system}"
         return f"{data[CONF_HOST]}:{data[CONF_PORT]}:{data[CONF_USERNAME]}"
 
     def _unique_id_taken(self, unique_id: str, entry: ConfigEntry) -> bool:
@@ -627,7 +733,8 @@ class ServerUpdaterOptionsFlow(_OptionsFlowBase):
                 ): BooleanSelector(),
             }
         )
-        if self.config_entry.data.get(CONF_SYSTEM) == SYSTEM_OPNSENSE:
+        if self.config_entry.data.get(CONF_SYSTEM):
+            # Only apt has a package list to refresh.
             schema = vol.Schema(
                 {k: v for k, v in schema.schema.items() if k != CONF_REFRESH_APT_CACHE}
             )

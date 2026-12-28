@@ -169,11 +169,13 @@ async def async_fetch_host_key(host: str, port: int) -> str:
 
 @dataclass
 class UpgradablePackage:
-    """One package with a pending upgrade, as reported by apt."""
+    """One package with a pending upgrade, or one Windows update."""
 
     name: str
     new_version: str | None = None
     current_version: str | None = None
+    # Windows only: number of the update's support article, e.g. KB5066782.
+    kb: str | None = None
 
 
 @dataclass
@@ -209,8 +211,8 @@ class UpdateCheckResult:
     # Proxmox VE only: guests with "start at boot" that aren't running. None
     # if not a Proxmox VE host or the guest list couldn't be read.
     autostart_guests_stopped: list[ProxmoxGuest] | None = None
-    # OPNsense and Proxmox VE: os_version after the pending updates; None if only
-    # other packages are updated.
+    # OPNsense, Proxmox VE and Windows: os_version after the pending updates; None
+    # if only other packages are updated.
     new_os_version: str | None = None
     # OPNsense only: installing the pending updates reboots the firewall.
     update_reboots: bool = False

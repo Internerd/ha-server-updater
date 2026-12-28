@@ -6,6 +6,17 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-28
+
+### Hinzugefügt
+
+- **Windows Server** (2019, 2022 und 2025, mit und ohne Domäne): Windows-Updates
+  suchen und installieren, Neustart-Bedarf anzeigen und Neustarts auslösen. Läuft
+  über WinRM, auf dem Server muss nichts installiert werden. Einrichtung und
+  Verhalten stehen in der README unter „Windows Server“.
+- `run_maintenance` kann auch Windows-Server warten, aber nur ausdrücklich
+  ausgewählte.
+
 ## [0.11.0] - 2026-12-27
 
 Viele Ideen dieser Version stammen aus dem Fork von Graham Crockford
@@ -381,7 +392,9 @@ Viele Ideen dieser Version stammen aus dem Fork von Graham Crockford
 - `button` zum Aktualisieren sowie Aktualisieren + Neustarten
 - HACS-Kompatibilität (`hacs.json`, versioniertes `manifest.json`)
 
-[Unreleased]: https://github.com/Internerd/ha-server-updater/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/Internerd/ha-server-updater/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/Internerd/ha-server-updater/compare/v0.11.0...v0.12.0
+[0.11.0]: https://github.com/Internerd/ha-server-updater/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/Internerd/ha-server-updater/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/Internerd/ha-server-updater/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Internerd/ha-server-updater/compare/v0.8.1...v0.9.0

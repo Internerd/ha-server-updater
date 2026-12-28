@@ -8,6 +8,8 @@ DOMAIN = "server_updater"
 PLATFORMS = ["binary_sensor", "button", "sensor", "switch", "update"]
 # OPNsense firewalls only get the firmware update entity.
 OPNSENSE_PLATFORMS = ["update"]
+# Everything but container switches.
+WINDOWS_PLATFORMS = ["binary_sensor", "button", "sensor", "update"]
 
 # Config / options keys not already provided by homeassistant.const
 CONF_PRIVATE_KEY = "private_key"
@@ -24,6 +26,7 @@ CONF_HOST_KEY = "host_key"
 # Kind of system; entries without it are apt-based Linux servers.
 CONF_SYSTEM = "system"
 SYSTEM_OPNSENSE = "opnsense"
+SYSTEM_WINDOWS = "windows"
 CONF_API_SECRET = "api_secret"
 # Set from starting an upgrade until its outcome is known, so that it can still
 # be reported (and the server rebooted) if Home Assistant restarts meanwhile.
@@ -33,6 +36,8 @@ CONF_ACCEPT_HOST_KEY = "accept_new_host_key"
 
 DEFAULT_PORT = 22
 DEFAULT_OPNSENSE_PORT = 443
+DEFAULT_WINRM_PORT = 5985
+DEFAULT_WINRM_SSL_PORT = 5986
 DEFAULT_USE_SUDO = True
 DEFAULT_REFRESH_APT_CACHE = True
 DEFAULT_NOTIFY_ON_FAILURE = True
@@ -59,6 +64,8 @@ REBOOT_REFRESH_DELAY = 180
 # at the first check, keep re-checking at this interval until the timeout.
 REBOOT_RETRY_INTERVAL = 60
 REBOOT_WATCH_TIMEOUT = 900
+# Windows completes the installation of updates while shutting down and booting.
+WINDOWS_REBOOT_WATCH_TIMEOUT = 3600
 CONTAINER_RESTART_TIMEOUT = 180
 NEEDRESTART_TIMEOUT = 120
 SERVICE_RESTART_TIMEOUT = 300
