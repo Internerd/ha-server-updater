@@ -18,9 +18,13 @@
           "username": "Benutzername",
           "password": "SSH-Passwort (optional, falls kein Schlüssel verwendet wird)",
           "private_key": "Privater SSH-Schlüssel (optional, falls kein Passwort verwendet wird)",
+          "private_key_file": "Pfad zu einer Schlüsseldatei (statt den Schlüssel einzufügen)",
           "private_key_passphrase": "Passphrase des Schlüssels (nur falls vorhanden)",
           "use_sudo": "Befehle mit sudo ausführen",
           "sudo_password": "Sudo-Passwort (leer lassen bei NOPASSWD oder root-Login)"
+        },
+        "data_description": {
+          "private_key_file": "Datei auf dem Home-Assistant-System, relative Pfade ab dem Konfigurationsordner. Der Schlüssel wird bei jeder Verbindung gelesen und nicht in Home Assistant gespeichert."
         }
       },
       "opnsense": {
@@ -45,10 +49,13 @@
           "username": "Benutzername",
           "password": "SSH-Passwort (optional, falls kein Schlüssel verwendet wird)",
           "private_key": "Privater SSH-Schlüssel (optional, falls kein Passwort verwendet wird)",
+          "private_key_file": "Pfad zu einer Schlüsseldatei (statt den Schlüssel einzufügen)",
           "private_key_passphrase": "Passphrase des Schlüssels (nur falls vorhanden)",
           "use_sudo": "Befehle mit sudo ausführen",
-          "sudo_password": "Sudo-Passwort (leer lassen bei NOPASSWD oder root-Login)",
-          "accept_new_host_key": "Neuen Hostschlüssel vertrauen (Fingerabdruck geprüft)"
+          "sudo_password": "Sudo-Passwort (leer lassen bei NOPASSWD oder root-Login)"
+        },
+        "data_description": {
+          "private_key_file": "Datei auf dem Home-Assistant-System, relative Pfade ab dem Konfigurationsordner. Der Schlüssel wird bei jeder Verbindung gelesen und nicht in Home Assistant gespeichert."
         }
       },
       "reauth_confirm": {
@@ -58,10 +65,27 @@
           "username": "Benutzername",
           "password": "SSH-Passwort (optional, falls kein Schlüssel verwendet wird)",
           "private_key": "Privater SSH-Schlüssel (optional, falls kein Passwort verwendet wird)",
+          "private_key_file": "Pfad zu einer Schlüsseldatei (statt den Schlüssel einzufügen)",
           "private_key_passphrase": "Passphrase des Schlüssels (nur falls vorhanden)",
           "use_sudo": "Befehle mit sudo ausführen",
-          "sudo_password": "Sudo-Passwort (leer lassen bei NOPASSWD oder root-Login)",
-          "accept_new_host_key": "Neuen Hostschlüssel vertrauen (Fingerabdruck geprüft)"
+          "sudo_password": "Sudo-Passwort (leer lassen bei NOPASSWD oder root-Login)"
+        },
+        "data_description": {
+          "private_key_file": "Datei auf dem Home-Assistant-System, relative Pfade ab dem Konfigurationsordner. Der Schlüssel wird bei jeder Verbindung gelesen und nicht in Home Assistant gespeichert."
+        }
+      },
+      "new_host_key": {
+        "title": "Server bestätigen",
+        "description": "**{host}** meldet sich mit diesem SSH-Hostschlüssel:\n\n`{fingerprint}`\n\nZum Vergleich auf dem Server ausführen:\n\n`{command}`\n\nDie Zugangsdaten werden erst nach der Bestätigung gesendet.",
+        "data": {
+          "accept_new_host_key": "Der Fingerabdruck stimmt, diesem Server vertrauen"
+        }
+      },
+      "changed_host_key": {
+        "title": "Anderer Hostschlüssel",
+        "description": "**Achtung:** **{host}** meldet sich mit einem anderen SSH-Hostschlüssel als bisher:\n\n`{fingerprint}`\n\nDas ist normal, wenn der Server neu installiert wurde oder die Adresse jetzt zu einem anderen Server gehört. Sonst könnte jemand die Verbindung abfangen.\n\nZum Vergleich auf dem Server ausführen:\n\n`{command}`\n\nDie Zugangsdaten werden erst nach der Bestätigung gesendet.",
+        "data": {
+          "accept_new_host_key": "Der Fingerabdruck stimmt, diesem Server vertrauen"
         }
       },
       "reconfigure_opnsense": {
@@ -88,9 +112,10 @@
     },
     "error": {
       "cannot_connect": "Verbindung fehlgeschlagen: {error}",
-      "auth_required": "Bitte entweder ein Passwort oder einen privaten Schlüssel angeben.",
+      "auth_required": "Bitte ein Passwort, einen privaten Schlüssel oder eine Schlüsseldatei angeben.",
+      "key_and_key_file": "Bitte den Schlüssel entweder einfügen oder den Pfad zur Datei angeben, nicht beides.",
+      "host_key_not_accepted": "Bitte den Fingerabdruck vergleichen und bestätigen. Stimmt er nicht überein, den Dialog schließen.",
       "invalid_auth": "Anmeldung abgelehnt: {error}",
-      "host_key_changed": "Der SSH-Hostschlüssel des Servers hat sich geändert. Neuer Fingerabdruck: {fingerprint}. Bitte auf dem Server mit `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` (bzw. passender Schlüsseltyp) vergleichen und nur bei Übereinstimmung „Neuen Hostschlüssel vertrauen“ ankreuzen und erneut absenden.",
       "already_configured": "Ein anderer Eintrag nutzt bereits diesen Host, Port und Benutzer."
     },
     "abort": {
@@ -235,6 +260,9 @@
     "invalid_private_key": {
       "message": "Ungültiger privater Schlüssel ({error}). Bitte den vollständigen Inhalt der privaten Schlüsseldatei einfügen, inklusive der -----BEGIN...-----/-----END...----- Zeilen."
     },
+    "key_file_unreadable": {
+      "message": "Schlüsseldatei {path} ist nicht lesbar: {error}"
+    },
     "invalid_stored_host_key": {
       "message": "Gespeicherter Hostschlüssel für {host} ist ungültig ({error})"
     },
@@ -254,10 +282,22 @@
       "message": "„{command}“ fehlgeschlagen: {error}"
     },
     "sudo_check_failed": {
-      "message": "Sudo-Prüfung fehlgeschlagen. Bitte sudo-Passwort oder NOPASSWD-Konfiguration prüfen."
+      "message": "Sudo-Prüfung fehlgeschlagen. Bitte das Sudo-Passwort oder die NOPASSWD-Regel für apt-get prüfen (siehe README)."
     },
     "package_download_failed": {
       "message": "Paketquelle liefert einzelne Pakete nicht aus (vermutlich wird der Mirror gerade synchronisiert), auch nach erneutem apt-get update. Es wurde nichts installiert, bitte später erneut versuchen. Details: {error}"
+    },
+    "upgrade_already_running": {
+      "message": "Auf {host} läuft bereits ein Upgrade, das nicht von hier gestartet wurde. Bitte später erneut versuchen."
+    },
+    "upgrade_interrupted": {
+      "message": "Das Upgrade auf {host} wurde unterbrochen, bevor es fertig war, z. B. durch einen Neustart des Servers. Bitte auf dem Server `sudo dpkg --configure -a` ausführen und das Update danach erneut starten."
+    },
+    "upgrade_connection_lost": {
+      "message": "Die Verbindung zu {host} ist während des Upgrades abgebrochen. Es läuft dort weiter, das Ergebnis folgt, sobald der Server wieder erreichbar ist."
+    },
+    "upgrade_still_running": {
+      "message": "Das Upgrade auf {host} ist ungewöhnlich lange nicht fertig geworden und läuft weiter. Das Ergebnis folgt bei einer der nächsten Prüfungen."
     },
     "docker_inspect_unreadable": {
       "message": "Antwort von 'docker inspect' nicht lesbar: {error}"

@@ -5,6 +5,8 @@
 [![GitHub Release](https://img.shields.io/github/v/release/Internerd/ha-server-updater?include_prereleases)](https://github.com/Internerd/ha-server-updater/releases)
 [![License](https://img.shields.io/github/license/Internerd/ha-server-updater)](LICENSE)
 
+**Deutsch** | [English](README.en.md)
+
 Home Assistant Custom Integration, die Linux-Server (Debian, Ubuntu, Proxmox VE)
 per SSH auf verfügbare Paket-Updates prüft und Updates/Reboots direkt aus
 Home Assistant heraus anstoßen kann. OPNsense-Firewalls lassen sich über deren
@@ -38,6 +40,7 @@ anderen Sprachen gilt Englisch. Log-Meldungen sind immer auf Englisch.
 - [Troubleshooting](#troubleshooting)
 - [Hinweis zu Add-on vs. Integration](#hinweis-zu-add-on-vs-integration)
 - [Mitwirken](#mitwirken)
+- [Danke](#danke)
 - [Rechtliches & KI-Hinweis](#rechtliches--ki-hinweis)
 
 ## Bereitgestellte Entitäten (pro Server)
@@ -50,7 +53,7 @@ anderen Sprachen gilt Englisch. Log-Meldungen sind immer auf Englisch.
 | `button.<server>_update_and_reboot` | button | Wie oben, anschließend Neustart des Servers |
 | `button.<server>_reboot` | button | Startet den Server neu, **ohne** vorher Updates einzuspielen |
 | `binary_sensor.<server>_reachable` | binary_sensor | Ob die letzte Abfrage den Server per SSH erreicht hat. Bleibt auch bei ausgefallenem Server verfügbar (dann „aus“). Attribut: `rebooting` |
-| `sensor.<server>_last_boot` | sensor | Zeitpunkt des letzten Starts (aus `/proc/stat`) |
+| `sensor.<server>_last_boot` | sensor | Zeitpunkt des letzten Starts (aus der Laufzeit berechnet, auch in LXC-Containern) |
 | `sensor.<server>_services_to_restart` | sensor | Nur mit `needrestart`: Anzahl Dienste mit veralteten Bibliotheken. Attribute: `services`, `excluded_services` |
 | `button.<server>_restart_services` | button | Nur mit `needrestart`: startet diese Dienste neu (siehe unten) |
 | `binary_sensor.<server>_autostart_guests_stopped` | binary_sensor | Nur Proxmox VE: an, solange Gäste mit „Beim Booten starten“ nicht laufen. Attribut: `guests` |
@@ -270,6 +273,10 @@ actions:
         {% endfor %}
 ```
 
+Die Aktion dürfen nur Administratoren ausführen. Für Automationen gilt das
+nicht, wohl aber für Skripte, die ein Benutzer ohne Administratorrechte
+startet. Update- und Neustart-Buttons sind davon nicht betroffen.
+
 Felder der Zusammenfassung: `server`, `packages_updated`,
 `containers_updated`, `images_pruned`, `services_restarted`,
 `reboot_required`, `rebooted`, `error`.
@@ -456,9 +463,9 @@ fehlgeschlagenen Verbindungstest einzelne Felder korrigieren und erneut
 absenden lassen, ohne von vorne anfangen zu müssen:
 
 - **Name, Host/IP, SSH-Port, Benutzername**
-- **Passwort** und/oder **privater SSH-Schlüssel** (mindestens eines von
-  beiden ist erforderlich; ist ein Schlüssel angegeben, wird dieser
-  bevorzugt)
+- **Passwort** und/oder **privater SSH-Schlüssel**, eingefügt oder als Pfad zu
+  einer Schlüsseldatei (mindestens eines ist erforderlich; ist ein Schlüssel
+  angegeben, wird dieser bevorzugt)
 - **Sudo**: Ob Befehle mit `sudo` ausgeführt werden sollen (für Updates und
   Reboot i. d. R. notwendig, außer beim Login als `root`), und optional ein
   Sudo-Passwort
@@ -478,6 +485,16 @@ geschützt, diese im Feld "Passphrase" eintragen, sonst leer lassen. Der
 öffentliche Gegenpart muss bereits in `~/.ssh/authorized_keys` des
 Zielservers für den angegebenen Benutzer hinterlegt sein.
 
+**Schlüsseldatei statt Einfügen**: Alternativ den Pfad zu einer Schlüsseldatei auf
+dem Home-Assistant-System angeben, relative Pfade ab dem Konfigurationsordner.
+Die Datei wird bei jeder Verbindung gelesen, der Schlüssel landet also nicht im
+Speicher von Home Assistant und lässt sich austauschen, ohne etwas
+umzukonfigurieren. Liegt die Datei im Konfigurationsordner, ist sie in dessen
+Backups enthalten.
+
+Nach dem Absenden zeigt ein eigener Schritt den Fingerabdruck des Servers (siehe
+[SSH-Hostschlüssel](#ssh-hostschlüssel)).
+
 Schlägt der Verbindungstest fehl, zeigt das Formular die konkrete
 Fehlermeldung (z. B. Timeout, falsches Passwort, ungültiger Schlüssel) direkt
 an und behält alle bereits eingegebenen Werte bei.
@@ -492,6 +509,7 @@ sudo-Einstellungen, muss der Server nicht gelöscht werden: Einstellungen →
 Geräte & Dienste → Server Updater → beim Eintrag im Menü (⋮)
 **„Neu konfigurieren“**. Felder für Passwort, Schlüssel, Passphrase und
 Sudo-Passwort sind dort leer – **leer lassen behält den gespeicherten Wert**.
+Nur der Pfad zur Schlüsseldatei wird angezeigt; ihn zu leeren, entfernt ihn.
 Die Verbindung wird vor dem Speichern getestet; Entitäten, Verlauf und
 Automationen bleiben erhalten.
 
@@ -502,23 +520,24 @@ Anmeldedaten direkt korrigieren lassen.
 
 ### SSH-Hostschlüssel
 
-Beim ersten Verbinden merkt sich die Integration den SSH-Hostschlüssel des
-Servers (Trust on first use, bestehende Einträge beim ersten Abruf nach dem
-Update auf 0.7.0). Danach wird jede Verbindung abgelehnt, deren Hostschlüssel
-abweicht – **bevor** Passwörter übertragen werden. Das schützt vor
-Man-in-the-Middle-Angriffen und davor, Zugangsdaten an einen falschen Rechner
-zu schicken, wenn eine IP neu vergeben wurde.
-
-Hat sich der Schlüssel legitim geändert (Neuinstallation, neue IP zeigt auf
-einen anderen Server), zeigt die erneute Authentifizierung bzw. „Neu
-konfigurieren“ den **Fingerabdruck** des neuen Schlüssels an. Diesen auf dem
-Server vergleichen, z. B.:
+Beim Hinzufügen zeigt die Integration den **Fingerabdruck** des
+SSH-Hostschlüssels an. Diesen mit der Ausgabe des ebenfalls angezeigten Befehls
+auf dem Server vergleichen, z. B.:
 
 ```bash
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
-und nur bei Übereinstimmung „Neuen Hostschlüssel vertrauen“ ankreuzen.
+und nur bei Übereinstimmung bestätigen. Erst danach werden Zugangsdaten
+gesendet. Einträge aus Versionen vor 0.7.0 merken sich den Schlüssel beim ersten
+Abruf.
+
+Danach wird jede Verbindung abgelehnt, deren Hostschlüssel abweicht – **bevor**
+Passwörter übertragen werden. Das schützt vor Man-in-the-Middle-Angriffen und
+davor, Zugangsdaten an einen falschen Rechner zu schicken, wenn eine IP neu
+vergeben wurde. Hat sich der Schlüssel legitim geändert (Neuinstallation, neue IP
+zeigt auf einen anderen Server), fragen die erneute Authentifizierung bzw. „Neu
+konfigurieren“ auf dieselbe Weise nach.
 
 Über die Optionen des jeweiligen Config Entry lassen sich das Abfrageintervall
 (Standard: 6 Stunden) und ob vor jeder Prüfung `apt-get update` ausgeführt
@@ -533,28 +552,47 @@ Root-Zugriff benötigt. Zwei Möglichkeiten:
 Passwort wird bei jedem privilegierten Befehl per `sudo -S` übergeben.
 
 **Option B – NOPASSWD in den sudoers (empfohlen)**
-Sudo-Passwort-Feld leer lassen und stattdessen auf dem Server einen engen
-sudoers-Eintrag anlegen, z. B. via `visudo -f /etc/sudoers.d/ha-server-updater`:
+Sudo-Passwort-Feld leer lassen und stattdessen auf dem Server genau die
+Befehle freigeben, die die Integration ausführt. Dazu mit
+`visudo -f /etc/sudoers.d/ha-server-updater` eintragen und in der letzten Zeile
+`ha_updater` durch den in Home Assistant konfigurierten Benutzernamen ersetzen:
 
 ```
-ha_updater ALL=(root) NOPASSWD: /usr/bin/apt-get, /usr/sbin/reboot
+# Updates und Neustart
+Cmnd_Alias HA_UPDATE = /usr/bin/apt-get --version, \
+    /usr/bin/apt-get update -qq, \
+    /usr/bin/apt-get update -qq -o Acquire\:\:http\:\:No-Cache\=true, \
+    /usr/bin/systemd-run --quiet --unit\=server-updater-upgrade.service --property\=RemainAfterExit\=yes --property\=KillMode\=process --setenv\=DEBIAN_FRONTEND\=noninteractive --setenv\=LC_ALL\=C.UTF-8 /usr/bin/apt-get -y -o Dpkg\:\:Options\:\:\=--force-confold dist-upgrade, \
+    /usr/bin/systemctl stop server-updater-upgrade.service, \
+    /usr/bin/systemctl reset-failed server-updater-upgrade.service, \
+    /usr/bin/journalctl --unit\=server-updater-upgrade.service --lines\=20 --output\=cat --no-pager, \
+    /usr/bin/apt-get -y -o Dpkg\:\:Options\:\:\=--force-confold dist-upgrade, \
+    /usr/sbin/reboot ""
+# Dienste mit veralteten Bibliotheken (nur mit needrestart)
+Cmnd_Alias HA_SERVICES = /usr/sbin/needrestart -b, /usr/bin/systemctl restart *
+# Autostart-Gäste prüfen (nur Proxmox VE)
+Cmnd_Alias HA_PROXMOX = /usr/bin/pvesh get *
+
+ha_updater ALL=(root) NOPASSWD: HA_UPDATE, HA_SERVICES, HA_PROXMOX
 ```
 
-Je nach genutzten Funktionen zusätzlich:
+Nicht benötigte Zeilen können bleiben oder samt ihrem Namen in der letzten
+Zeile entfallen. Fehlt ein Recht, bleibt die jeweilige Funktion leer bzw. meldet
+einen Fehler; der Rest funktioniert weiter.
 
-| Funktion | Befehl |
-|---|---|
-| Docker (Inventar, Installieren, Neustart/Start/Stop, Images aufräumen) | `/usr/bin/docker` |
-| Dienste mit veralteten Bibliotheken | `/usr/sbin/needrestart`, `/usr/bin/systemctl restart *` |
-| Proxmox VE: Autostart-Gäste prüfen | `/usr/bin/pvesh` |
+`sudo-rs` (Standard in neueren Ubuntu-Versionen) unterstützt den Platzhalter `*`
+in Argumenten nicht. Dienste neu zu starten, erfordert dort ein Sudo-Passwort
+(Option A), alles andere funktioniert mit dieser Regel.
 
-`docker` lässt sich alternativ über die Gruppe `docker` freigeben. Fehlt ein
-Recht, bleibt die jeweilige Funktion leer bzw. meldet einen Fehler; der Rest
-funktioniert weiter.
+> **Regel aus Versionen vor 0.11.0 bitte ersetzen.** Die frühere Empfehlung
+> `NOPASSWD: /usr/bin/apt-get, /usr/sbin/reboot` funktioniert weiterhin, erlaubt
+> dem Benutzer über Optionen von `apt-get` aber beliebige Befehle als root.
+> Außerdem laufen Updates damit nicht unabhängig von der SSH-Verbindung (siehe
+> [Technischer Hintergrund](#technischer-hintergrund)).
 
-`ha_updater` durch den in Home Assistant konfigurierten Benutzernamen
-ersetzen. So bekommt der SSH-Nutzer ausschließlich für `apt-get` und `reboot`
-passwortlosen Root-Zugriff, statt vollen Sudo-Zugriff.
+**Docker** (Inventar, Installieren, Neustart/Start/Stop, Images aufräumen)
+benötigt zusätzlich `/usr/bin/docker` in der letzten Zeile oder die Mitgliedschaft
+in der Gruppe `docker`. Beides kommt vollem Root-Zugriff gleich.
 
 ## Voraussetzungen auf dem Zielserver
 
@@ -573,8 +611,8 @@ passwortlosen Root-Zugriff, statt vollen Sudo-Zugriff.
 - Zugangsdaten werden von Home Assistant wie üblich in der Konfigurations-
   datenbank gespeichert. Beim Neu-Konfigurieren werden gespeicherte
   Passwörter/Schlüssel nicht an die Oberfläche zurückgegeben.
-- Der SSH-Hostschlüssel wird beim ersten Verbinden gespeichert und danach
-  geprüft (siehe [SSH-Hostschlüssel](#ssh-hostschlüssel)). Es werden nur die
+- Der SSH-Hostschlüssel wird beim Hinzufügen bestätigt und danach bei jeder
+  Verbindung geprüft (siehe [SSH-Hostschlüssel](#ssh-hostschlüssel)). Es werden nur die
   in der Integration hinterlegten Zugangsdaten verwendet – keine Schlüssel,
   kein SSH-Agent und keine `~/.ssh/config` des Home-Assistant-Hosts.
 - Werte vom Zielserver (Container-, Image-, Compose- und Dienstnamen) werden
@@ -589,11 +627,20 @@ Proxmox VE alle auf `apt` basieren, kommt derselbe Befehlssatz
 (`apt list --upgradable`, `apt-get dist-upgrade`, `/var/run/reboot-required`)
 für alle drei Systeme zum Einsatz.
 
+Updates laufen auf dem Server als eigene systemd-Unit
+`server-updater-upgrade.service` und damit unabhängig von der SSH-Verbindung.
+Bricht diese ab oder startet Home Assistant neu, läuft das Update zu Ende; die
+Integration verbindet sich wieder und meldet das Ergebnis. Bei „Updaten und
+neustarten“ wird auch der Neustart nachgeholt, sofern das Update vor höchstens
+zwei Stunden gestartet wurde. Eine unterbrochene Wartungsaktion wird dagegen
+nicht fortgesetzt. Ohne systemd oder ohne das nötige sudo-Recht läuft das Update
+wie bis 0.10 in der SSH-Sitzung.
+
 ## Troubleshooting
 
 **Sensor „Neu zu startende Dienste“ / Button „Dienste neu starten“ fehlt**
-- Erscheint nur, wenn `/usr/sbin/needrestart` beim Laden der Integration
-  vorhanden war: `apt install needrestart`, dann Integration neu laden
+- Erscheint nur, wenn `/usr/sbin/needrestart` auf dem Server vorhanden ist:
+  `apt install needrestart`, danach erscheint beides bei der nächsten Abfrage
 
 **„Autostart-Gäste gestoppt“ ist `unknown`**
 - `pvesh` konnte nicht gelesen werden – meist fehlt das Sudo-Recht für
@@ -620,6 +667,13 @@ für alle drei Systeme zum Einsatz.
   oder kein Internetzugang auf dem Zielserver
 - Lässt sich in den Optionen des Config Entry deaktivieren
   ("Paketliste vor jeder Prüfung aktualisieren")
+
+**„Das Upgrade wurde unterbrochen“**
+- Der Server wurde neu gestartet oder das Update dort beendet, bevor es fertig
+  war. Auf dem Server `sudo dpkg --configure -a` ausführen, danach das Update
+  erneut starten
+- Die Ausgabe des letzten Updates zeigt
+  `journalctl --unit=server-updater-upgrade.service`
 
 **Update-/Reboot-Button reagiert nicht sichtbar**
 - Der Vorgang läuft bewusst im Hintergrund (kann bei vielen Updates mehrere
@@ -692,6 +746,16 @@ Beiträge sind willkommen – siehe [CONTRIBUTING.md](CONTRIBUTING.md) für
 Entwicklungs-Setup, Tests und den Release-Prozess. Änderungen werden in
 [CHANGELOG.md](CHANGELOG.md) festgehalten. Sicherheitsrelevante Meldungen
 bitte gemäß [SECURITY.md](SECURITY.md) einreichen.
+
+## Danke
+
+Vielen Dank an Graham Crockford
+([badgerwithagun](https://github.com/badgerwithagun)) für den Großteil der
+Übersetzung, die englische README und die Weiterentwicklung der Integration in
+einem [eigenen Fork](https://github.com/badgerwithagun/ha-server-updater). Von dort
+kommen auch die Ideen für viele Neuerungen in 0.11.0: die Bestätigung des
+Hostschlüssels, Updates unabhängig von der SSH-Verbindung, die enge sudoers-Regel,
+Schlüsseldateien und mehrere Korrekturen.
 
 ## Rechtliches & KI-Hinweis
 

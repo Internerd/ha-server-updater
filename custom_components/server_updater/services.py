@@ -20,7 +20,12 @@ from homeassistant.core import (
     ServiceResponse,
     SupportsResponse,
 )
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+    UnknownUser,
+)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 
@@ -61,6 +66,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
     """Register the integration's actions."""
 
     async def _async_run_maintenance(call: ServiceCall) -> ServiceResponse:
+        await _async_require_admin(hass, call)
         entry_ids = _resolve_entry_ids(hass, call.data.get(ATTR_SERVERS))
         results = [
             await _async_maintain(hass, entry_id, call.data) for entry_id in entry_ids
@@ -85,6 +91,21 @@ def async_setup_services(hass: HomeAssistant) -> None:
         schema=RUN_MAINTENANCE_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
     )
+
+
+async def _async_require_admin(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Refuse calls by users who aren't administrators.
+
+    Same rule as Home Assistant's async_register_admin_service, which can't
+    register actions with a response before 2025.6. Automations have no user.
+    """
+    if call.context.user_id is None:
+        return
+    user = await hass.auth.async_get_user(call.context.user_id)
+    if user is None:
+        raise UnknownUser(context=call.context)
+    if not user.is_admin:
+        raise Unauthorized(context=call.context)
 
 
 def _resolve_entry_ids(hass: HomeAssistant, device_ids: list[str] | None) -> list[str]:

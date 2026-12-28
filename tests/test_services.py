@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import pytest
 from homeassistant.const import STATE_OFF
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.core import Context
+from homeassistant.exceptions import HomeAssistantError, Unauthorized, UnknownUser
 from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import async_capture_events
 
@@ -59,7 +60,7 @@ async def test_restart_services_button(hass, servers) -> None:
 async def test_update_failure_notification_and_option(hass, servers) -> None:
     fake = FakeServer()
     fake.add_upgrade("openssl")
-    fake.failures[r"dist-upgrade"] = (100, "E: Sub-process /usr/bin/dpkg returned an error code (1)")
+    fake.upgrade_error = "E: Sub-process /usr/bin/dpkg returned an error code (1)"
     entry, _ = await setup_server(hass, servers, fake=fake)
     events = async_capture_events(hass, EVENT_SERVER_UPDATER)
 
@@ -71,7 +72,7 @@ async def test_update_failure_notification_and_option(hass, servers) -> None:
     assert "dpkg" in notifications(hass)[notification_id]["message"]
 
     # Success dismisses it.
-    del fake.failures[r"dist-upgrade"]
+    fake.upgrade_error = None
     await hass.services.async_call("update", "install", {"entity_id": "update.srv_system_packages"}, blocking=True)
     assert notification_id not in notifications(hass)
     assert events[-1].data == {
@@ -83,7 +84,7 @@ async def test_update_failure_notification_and_option(hass, servers) -> None:
 async def test_notifications_can_be_disabled(hass, servers) -> None:
     fake = FakeServer()
     fake.add_upgrade("openssl")
-    fake.failures[r"dist-upgrade"] = (100, "kaputt")
+    fake.upgrade_error = "kaputt"
     entry, _ = await setup_server(hass, servers, fake=fake, options={"notify_on_failure": False})
     events = async_capture_events(hass, EVENT_SERVER_UPDATER)
     with pytest.raises(HomeAssistantError):
@@ -144,8 +145,8 @@ async def test_maintenance_full_run(hass, servers, registry, freezer) -> None:
     assert deb.commands_matching("^reboot$")
     assert not ubu.commands_matching("^reboot$")
     # Order on deb: packages, containers, prune, reboot last.
-    order = [c for c in deb.commands if c.startswith(("apt-get -y", "docker compose", "docker image prune", "reboot"))]
-    assert order[0].startswith("apt-get -y") and order[-1] == "reboot"
+    order = [c for c in deb.commands if c.startswith(("systemd-run", "docker compose", "docker image prune", "reboot"))]
+    assert order[0].startswith("systemd-run") and order[-1] == "reboot"
     assert order.index("docker image prune -f") > max(i for i, c in enumerate(order) if c.startswith("docker compose"))
 
 
@@ -180,7 +181,7 @@ async def test_maintenance_continues_after_failure(hass, servers) -> None:
     _, good = await setup_server(hass, servers, host="good")
     bad.add_upgrade("x")
     good.add_upgrade("y")
-    bad.failures[r"dist-upgrade"] = (100, "dpkg kaputt")
+    bad.upgrade_error = "dpkg kaputt"
 
     response = await hass.services.async_call(
         DOMAIN, "run_maintenance", {"reboot": "never"}, blocking=True, return_response=True
@@ -207,6 +208,7 @@ async def test_maintenance_unreachable_server(hass, servers) -> None:
 
 async def test_update_sets_debian_frontend(hass, servers) -> None:
     fake = FakeServer()
+    fake.systemd = False
     fake.add_upgrade("openssl")
     await setup_server(hass, servers, fake=fake)
     await hass.services.async_call("button", "press", {"entity_id": "button.srv_update"}, blocking=True)
@@ -222,9 +224,35 @@ async def test_update_works_when_sudo_rejects_env(hass, servers) -> None:
     fake = FakeServer()
     fake.add_upgrade("openssl")
     fake.sudo_rejects_env = True
+    fake.systemd = False
     entry, _ = await setup_server(hass, servers, fake=fake)
     await hass.services.async_call("button", "press", {"entity_id": "button.srv_update"}, blocking=True)
     await hass.async_block_till_done()
     assert fake.upgradable == []
     assert len(fake.commands_matching(r"dist-upgrade")) == 1
     assert f"{DOMAIN}_{entry.entry_id}_update" not in notifications(hass)
+
+
+async def test_maintenance_is_for_administrators(
+    hass, servers, hass_admin_user, hass_read_only_user
+) -> None:
+    _, fake = await setup_server(hass, servers)
+    fake.add_upgrade("openssl")
+
+    async def run(user_id) -> None:
+        await hass.services.async_call(
+            DOMAIN, "run_maintenance", {"reboot": "never"}, blocking=True,
+            context=Context(user_id=user_id),
+        )
+
+    with pytest.raises(Unauthorized):
+        await run(hass_read_only_user.id)
+    with pytest.raises(UnknownUser):
+        await run("deleted")
+    assert fake.upgradable
+    await run(hass_admin_user.id)
+    assert not fake.upgradable
+    # Automations have no user.
+    fake.add_upgrade("openssl")
+    await run(None)
+    assert not fake.upgradable

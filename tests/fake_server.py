@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 import asyncssh
+from homeassistant.util import dt as dt_util
 
 
 @dataclass
@@ -79,6 +80,19 @@ class FakeServer:
         self.failures: dict[str, tuple[int, str]] = {}
         # sudo refuses VAR=value assignments (restricted sudoers / sudo-rs).
         self.sudo_rejects_env = False
+        # What apt prints when the upgrade fails; None if it succeeds.
+        self.upgrade_error: str | None = None
+        # The systemd unit for upgrades: None, "running", "done" or "failed".
+        self.systemd = True
+        self.unit: str | None = None
+        # How often its state is asked for while it still runs.
+        self.upgrade_checks = 0
+        self.journal: list[str] = []
+        # Commands (regex) on which the connection breaks, each once, before
+        # or after the server has run them.
+        self.breaks_before: list[str] = []
+        self.breaks_after: list[str] = []
+        self.logins = 0
         self.commands: list[str] = []
         # (command, env) for commands run with environment variables.
         self.env_commands: list[tuple[str, dict[str, str]]] = []
@@ -116,7 +130,7 @@ class FakeServer:
 
     def _handlers(self):
         return [
-            (r"true", lambda m: _ok()),
+            (r"apt-get --version", lambda m: _ok("apt 3.0.3 (amd64)")),
             (r"cat /etc/os-release", lambda m: _ok(self.os_release)),
             (r"pveversion 2>/dev/null \|\| true", lambda m: _ok(self.pve_version if self.proxmox else "")),
             (r"cat /etc/debian_version 2>/dev/null \|\| true", lambda m: _ok(self.debian_version)),
@@ -128,7 +142,12 @@ class FakeServer:
              lambda m: _ok("\n".join(self.reboot_required_pkgs))),
             (r"uname -r && .*", lambda m: _ok("\n".join(
                 [self.running_kernel, *(f"/boot/vmlinuz-{k}" for k in self.kernels)]))),
-            (r"awk '/\^btime/ \{print \$2\}' /proc/stat", lambda m: _ok(str(self.btime))),
+            (r"cat /proc/uptime", self._uptime),
+            (r"systemctl show (\S+) --property=ActiveState,SubState", self._unit_state),
+            (r"systemd-run --quiet --unit=(\S+) .* dist-upgrade", self._systemd_run),
+            (r"systemctl (stop|reset-failed) (\S+)", self._clear_unit),
+            (r"journalctl --unit=(\S+) --lines=20 --output=cat --no-pager",
+             lambda m: _ok("\n".join(self.journal[-20:]))),
             (r"test -x /usr/sbin/needrestart && echo yes \|\| echo no",
              lambda m: _ok("no" if self.needrestart is None else "yes")),
             (r"needrestart -b", self._needrestart),
@@ -157,7 +176,45 @@ class FakeServer:
         ]
         return _ok("\n".join(lines))
 
+    def _uptime(self, m):
+        uptime = dt_util.utcnow().timestamp() - self.btime
+        return _ok(f"{uptime:.2f} {uptime * 3:.2f}")
+
+    def _unit_state(self, m):
+        if not self.systemd:
+            return _result(1, "", "System has not been booted with systemd as init system (PID 1).")
+        if self.unit == "running":
+            if self.upgrade_checks:
+                self.upgrade_checks -= 1
+            else:
+                result = self._dist_upgrade(m)
+                self.unit = "failed" if result.exit_status else "done"
+                if result.exit_status:
+                    self.journal += [*result.stderr.splitlines(), (
+                        f"{m.group(1)}: Main process exited, code=exited, status=100/n/a"
+                    ), f"{m.group(1)}: Failed with result 'exit-code'."]
+        active, sub = {
+            None: ("inactive", "dead"),
+            "running": ("active", "running"),
+            "done": ("active", "exited"),
+            "failed": ("failed", "failed"),
+        }[self.unit]
+        return _ok(f"ActiveState={active}\nSubState={sub}")
+
+    def _systemd_run(self, m):
+        assert self.unit is None, "Unit already loaded"
+        self.unit = "running"
+        self.journal.append(f"Started {m.group(1)} - /usr/bin/apt-get -y dist-upgrade.")
+        return _ok()
+
+    def _clear_unit(self, m):
+        assert self.unit == {"stop": "done", "reset-failed": "failed"}[m.group(1)]
+        self.unit = None
+        return _ok()
+
     def _dist_upgrade(self, m):
+        if self.upgrade_error is not None:
+            return _result(100, "", self.upgrade_error)
         self.upgradable.clear()
         if self.update_installs_kernel:
             self.kernels.append(self.update_installs_kernel)
@@ -169,7 +226,8 @@ class FakeServer:
     def _reboot(self, m):
         if self.reboot_ignored:
             return _ok()
-        self.btime += 3600
+        self.btime = dt_util.utcnow().timestamp() + 20
+        self.unit = None
         self.running_kernel = max(self.kernels, key=lambda k: [int(p) if p.isdigit() else p for p in re.findall(r"\d+|\D+", k)])
         self.reboot_required_file = False
         self.reboot_required_pkgs = []

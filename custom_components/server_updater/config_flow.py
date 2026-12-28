@@ -8,6 +8,8 @@ import voluptuous as vol
 from collections.abc import Mapping
 
 from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
@@ -47,7 +49,9 @@ from .const import (
     CONF_API_SECRET,
     CONF_HOST_KEY,
     CONF_NOTIFY_ON_FAILURE,
+    CONF_PENDING_UPGRADE,
     CONF_PRIVATE_KEY,
+    CONF_PRIVATE_KEY_FILE,
     CONF_PRIVATE_KEY_PASSPHRASE,
     CONF_REFRESH_APT_CACHE,
     CONF_SCAN_INTERVAL_MINUTES,
@@ -63,6 +67,7 @@ from .const import (
     MIN_SCAN_INTERVAL_MINUTES,
     SYSTEM_OPNSENSE,
 )
+from .coordinator import key_file_path
 from .opnsense import OPNsenseConnection
 from .ssh_client import (
     ServerAuthError,
@@ -70,6 +75,7 @@ from .ssh_client import (
     ServerHostKeyError,
     ServerUpdaterError,
     async_fetch_host_key,
+    host_key_file,
     host_key_fingerprint,
 )
 from .texts import async_error_text
@@ -96,18 +102,20 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
     corrected and resubmitted in place, instead of forcing the user through
     a multi-step wizard with no way back.
 
-    The server's SSH host key is pinned on first contact. When reconfiguring
-    or reauthenticating, a changed host key is never accepted silently: its
-    fingerprint is shown (fetched without sending any credentials) and must
-    be confirmed explicitly.
+    A server's SSH host key is never accepted silently, neither on first
+    contact nor if it differs from the pinned one: a separate step shows its
+    fingerprint (fetched without sending any credentials), and only the key
+    confirmed there is used to log in.
     """
 
     VERSION = 1
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
-        # Host key the server presented that the user was asked to confirm.
-        self._offered_host_key: str | None = None
+        # Host key shown to the user, and the one they confirmed, each with the
+        # address it belongs to.
+        self._offered_host_key: tuple[str, int, str] | None = None
+        self._confirmed_host_key: tuple[str, int, str] | None = None
 
     # --- new server ------------------------------------------------------
 
@@ -119,37 +127,31 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_linux(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        errors: dict[str, str] = {}
-        description_placeholders: dict[str, str] = {}
+        if user_input is None:
+            return self._show_linux_form()
+        self._data = dict(user_input)
+        self._data[CONF_PORT] = int(self._data[CONF_PORT])
+        if error := self._auth_error(self._data):
+            return self._show_linux_form({"base": error})
+        await self.async_set_unique_id(self._unique_id(self._data))
+        self._abort_if_unique_id_configured()
+        return await self._async_connect_and_finish()
 
-        if user_input is not None:
-            self._data.update(user_input)
-            self._data[CONF_PORT] = int(self._data[CONF_PORT])
-            if not self._has_auth(self._data):
-                errors["base"] = "auth_required"
-            else:
-                await self.async_set_unique_id(self._unique_id(self._data))
-                self._abort_if_unique_id_configured()
-                errors, description_placeholders = await self._async_validate(
-                    self._data, pinned_host_key=None, accept_new=False
-                )
-            if not errors:
-                return self.async_create_entry(title=self._data[CONF_NAME], data=self._data)
-
+    def _show_linux_form(
+        self,
+        errors: dict[str, str] | None = None,
+        placeholders: dict[str, str] | None = None,
+    ) -> ConfigFlowResult:
         return self.async_show_form(
             step_id="linux",
-            data_schema=self._schema(),
+            data_schema=vol.Schema(
+                {
+                    **self._connection_fields(self._data),
+                    **self._credential_fields(self._data),
+                }
+            ),
             errors=errors,
-            description_placeholders=description_placeholders,
-        )
-
-    def _schema(self) -> vol.Schema:
-        data = self._data
-        return vol.Schema(
-            {
-                **self._connection_fields(data),
-                **self._credential_fields(data),
-            }
+            description_placeholders=placeholders,
         )
 
     # --- reconfigure (address, credentials, sudo) ------------------------
@@ -160,47 +162,33 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
         if entry.data.get(CONF_SYSTEM) == SYSTEM_OPNSENSE:
             return await self.async_step_reconfigure_opnsense()
-        errors: dict[str, str] = {}
-        placeholders: dict[str, str] = {"name": entry.title}
-
-        if user_input is not None:
-            data = self._merge(entry.data, user_input)
-            data[CONF_PORT] = int(data[CONF_PORT])
-            self._data = data
-            unique_id = self._unique_id(data)
-            if not self._has_auth(data):
-                errors["base"] = "auth_required"
-            elif self._unique_id_taken(unique_id, entry):
-                errors["base"] = "already_configured"
-            else:
-                errors, extra = await self._async_validate(
-                    data,
-                    pinned_host_key=entry.data.get(CONF_HOST_KEY),
-                    accept_new=bool(user_input.get(CONF_ACCEPT_HOST_KEY)),
-                )
-                placeholders.update(extra)
-            if not errors:
-                return self.async_update_reload_and_abort(
-                    entry,
-                    unique_id=unique_id,
-                    title=data[CONF_NAME],
-                    data=data,
-                    reason="reconfigure_successful",
-                )
-        else:
+        if user_input is None:
             self._data = {**entry.data, CONF_NAME: entry.title}
+            return self._show_reconfigure_form()
+        self._data = self._merge(entry.data, user_input)
+        self._data[CONF_PORT] = int(self._data[CONF_PORT])
+        if error := self._change_error(entry, user_input):
+            return self._show_reconfigure_form({"base": error})
+        return await self._async_connect_and_finish()
 
+    def _show_reconfigure_form(
+        self,
+        errors: dict[str, str] | None = None,
+        placeholders: dict[str, str] | None = None,
+    ) -> ConfigFlowResult:
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=vol.Schema(
                 {
                     **self._connection_fields(self._data),
                     **self._credential_fields(self._data, keep_secrets=True),
-                    **self._accept_field(),
                 }
             ),
             errors=errors,
-            description_placeholders=placeholders,
+            description_placeholders={
+                "name": self._get_reconfigure_entry().title,
+                **(placeholders or {}),
+            },
         )
 
     # --- reauth (login rejected or host key changed) ---------------------
@@ -216,37 +204,20 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         entry = self._get_reauth_entry()
-        errors: dict[str, str] = {}
-        placeholders: dict[str, str] = {
-            "name": entry.title,
-            "host": f"{entry.data[CONF_HOST]}:{entry.data.get(CONF_PORT, DEFAULT_PORT)}",
-        }
-
-        if user_input is not None:
-            data = self._merge(entry.data, user_input)
-            self._data = data
-            unique_id = self._unique_id(data)
-            if not self._has_auth(data):
-                errors["base"] = "auth_required"
-            elif self._unique_id_taken(unique_id, entry):
-                errors["base"] = "already_configured"
-            else:
-                errors, extra = await self._async_validate(
-                    data,
-                    pinned_host_key=entry.data.get(CONF_HOST_KEY),
-                    accept_new=bool(user_input.get(CONF_ACCEPT_HOST_KEY)),
-                )
-                placeholders.update(extra)
-            if not errors:
-                return self.async_update_reload_and_abort(
-                    entry,
-                    unique_id=unique_id,
-                    data=data,
-                    reason="reauth_successful",
-                )
-        else:
+        if user_input is None:
             self._data = dict(entry.data)
+            return self._show_reauth_form()
+        self._data = self._merge(entry.data, user_input)
+        if error := self._change_error(entry, user_input):
+            return self._show_reauth_form({"base": error})
+        return await self._async_connect_and_finish()
 
+    def _show_reauth_form(
+        self,
+        errors: dict[str, str] | None = None,
+        placeholders: dict[str, str] | None = None,
+    ) -> ConfigFlowResult:
+        entry = self._get_reauth_entry()
         return self.async_show_form(
             step_id="reauth_confirm",
             data_schema=vol.Schema(
@@ -255,11 +226,63 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_USERNAME, default=self._data.get(CONF_USERNAME, "")
                     ): TextSelector(),
                     **self._credential_fields(self._data, keep_secrets=True),
-                    **self._accept_field(),
                 }
             ),
             errors=errors,
-            description_placeholders=placeholders,
+            description_placeholders={
+                "name": entry.title,
+                "host": f"{entry.data[CONF_HOST]}:{entry.data.get(CONF_PORT, DEFAULT_PORT)}",
+                **(placeholders or {}),
+            },
+        )
+
+    # --- host key ----------------------------------------------------------
+
+    async def async_step_new_host_key(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self._async_confirm_host_key("new_host_key", user_input)
+
+    async def async_step_changed_host_key(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self._async_confirm_host_key("changed_host_key", user_input)
+
+    async def _async_offer_host_key(self, step_id: str) -> ConfigFlowResult:
+        """Show the fingerprint of the server's current host key."""
+        host, port = self._data[CONF_HOST], int(self._data[CONF_PORT])
+        try:
+            host_key = await async_fetch_host_key(host, port)
+        except ServerUpdaterError as err:
+            _LOGGER.warning("Couldn't fetch the host key: %s", err)
+            return self._show_form(
+                {"base": "cannot_connect"}, {"error": async_error_text(self.hass, err)}
+            )
+        self._offered_host_key = (host, port, host_key)
+        return await self._async_confirm_host_key(step_id, None)
+
+    async def _async_confirm_host_key(
+        self, step_id: str, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
+        assert self._offered_host_key is not None
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input[CONF_ACCEPT_HOST_KEY]:
+                self._confirmed_host_key = self._offered_host_key
+                return await self._async_connect_and_finish()
+            errors["base"] = "host_key_not_accepted"
+        host, port, host_key = self._offered_host_key
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=vol.Schema(
+                {vol.Required(CONF_ACCEPT_HOST_KEY, default=False): BooleanSelector()}
+            ),
+            errors=errors,
+            description_placeholders={
+                "host": f"{host}:{port}",
+                "fingerprint": host_key_fingerprint(host_key),
+                "command": f"ssh-keygen -lf {host_key_file(host_key)}",
+            },
         )
 
     # --- OPNsense ----------------------------------------------------------
@@ -407,16 +430,34 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     @staticmethod
-    def _has_auth(data: Mapping[str, Any]) -> bool:
-        return bool(data.get(CONF_PASSWORD) or data.get(CONF_PRIVATE_KEY))
+    def _auth_error(data: Mapping[str, Any]) -> str | None:
+        if data.get(CONF_PRIVATE_KEY) and data.get(CONF_PRIVATE_KEY_FILE):
+            return "key_and_key_file"
+        if not any(
+            data.get(key) for key in (CONF_PASSWORD, CONF_PRIVATE_KEY, CONF_PRIVATE_KEY_FILE)
+        ):
+            return "auth_required"
+        return None
+
+    def _change_error(self, entry: ConfigEntry, user_input: Mapping[str, Any]) -> str | None:
+        """Check the input for an existing server, once merged into self._data."""
+        if self._data.get(CONF_PRIVATE_KEY_FILE) and not user_input.get(CONF_PRIVATE_KEY):
+            # The file replaces a key pasted earlier.
+            self._data[CONF_PRIVATE_KEY] = ""
+        if error := self._auth_error(self._data):
+            return error
+        if self._unique_id_taken(self._unique_id(self._data), entry):
+            return "already_configured"
+        return None
 
     @staticmethod
     def _merge(stored: Mapping[str, Any], user_input: Mapping[str, Any]) -> dict[str, Any]:
         """Apply form input to stored data; empty secret fields keep the stored value."""
         data = dict(stored)
+        if CONF_PRIVATE_KEY_FILE in data:
+            # Not a secret, and the frontend leaves out emptied fields.
+            data[CONF_PRIVATE_KEY_FILE] = ""
         for key, value in user_input.items():
-            if key == CONF_ACCEPT_HOST_KEY:
-                continue
             if key in SECRET_KEYS and not value:
                 continue
             data[key] = value
@@ -454,6 +495,10 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_PRIVATE_KEY, default=secret_default(CONF_PRIVATE_KEY)
             ): TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT, multiline=True)),
             vol.Optional(
+                CONF_PRIVATE_KEY_FILE,
+                description={"suggested_value": data.get(CONF_PRIVATE_KEY_FILE, "")},
+            ): TextSelector(),
+            vol.Optional(
                 CONF_PRIVATE_KEY_PASSPHRASE,
                 default=secret_default(CONF_PRIVATE_KEY_PASSPHRASE),
             ): password,
@@ -465,67 +510,65 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
             ): password,
         }
 
-    def _accept_field(self) -> dict:
-        """Confirmation checkbox, only once a changed host key was shown."""
-        if self._offered_host_key is None:
-            return {}
-        return {vol.Optional(CONF_ACCEPT_HOST_KEY, default=False): BooleanSelector()}
+    def _show_form(
+        self, errors: dict[str, str], placeholders: dict[str, str]
+    ) -> ConfigFlowResult:
+        """Return to the form this flow started with."""
+        if self.source == SOURCE_RECONFIGURE:
+            return self._show_reconfigure_form(errors, placeholders)
+        if self.source == SOURCE_REAUTH:
+            return self._show_reauth_form(errors, placeholders)
+        return self._show_linux_form(errors, placeholders)
 
-    async def _async_validate(
-        self,
-        data: dict[str, Any],
-        pinned_host_key: str | None,
-        accept_new: bool,
-    ) -> tuple[dict[str, str], dict[str, str]]:
-        """Test the connection; on success the host key to pin is put into data.
+    def _finish(self) -> ConfigFlowResult:
+        data = self._data
+        if self.source not in (SOURCE_RECONFIGURE, SOURCE_REAUTH):
+            return self.async_create_entry(title=data[CONF_NAME], data=data)
+        reconfigure = self.source == SOURCE_RECONFIGURE
+        entry = self._get_reconfigure_entry() if reconfigure else self._get_reauth_entry()
+        # May have changed while the form was open.
+        data.pop(CONF_PENDING_UPGRADE, None)
+        if pending := entry.data.get(CONF_PENDING_UPGRADE):
+            data[CONF_PENDING_UPGRADE] = pending
+        return self.async_update_reload_and_abort(
+            entry,
+            unique_id=self._unique_id(data),
+            title=data[CONF_NAME] if reconfigure else entry.title,
+            data=data,
+            reason="reconfigure_successful" if reconfigure else "reauth_successful",
+        )
 
-        pinned_host_key None means first contact: any host key is accepted.
-        Otherwise a different host key is only used if the user confirmed
-        exactly the key whose fingerprint was shown to them before.
-        """
+    def _trusted_host_key(self) -> str | None:
+        """The key confirmed for this address, else the pinned one."""
+        if self._confirmed_host_key is not None:
+            host, port, host_key = self._confirmed_host_key
+            if (host, port) == (self._data[CONF_HOST], self._data[CONF_PORT]):
+                return host_key
+        return self._data.get(CONF_HOST_KEY)
+
+    async def _async_connect_and_finish(self) -> ConfigFlowResult:
+        """Test the connection and save the server with its host key."""
         # Not loaded yet when the first server is added.
         await async_load_integrations(self.hass, {DOMAIN})
-        errors: dict[str, str] = {}
-        placeholders: dict[str, str] = {}
+        host_key = self._trusted_host_key()
+        if not host_key:
+            return await self._async_offer_host_key("new_host_key")
 
-        host_key = pinned_host_key
-        if accept_new and self._offered_host_key:
-            host_key = self._offered_host_key
-
-        conn = self._build_connection(data, host_key)
         try:
-            async with conn:
+            async with self._build_connection(host_key) as conn:
                 await conn.async_test_connection()
-        except ServerHostKeyError as err:
-            try:
-                offered = await async_fetch_host_key(data[CONF_HOST], data[CONF_PORT])
-                fingerprint = host_key_fingerprint(offered)
-            except (ServerUpdaterError, ValueError) as fetch_err:
-                _LOGGER.warning("Couldn't fetch the host key: %s", fetch_err)
-                errors["base"] = "cannot_connect"
-                placeholders["error"] = async_error_text(self.hass, err)
-                return errors, placeholders
-            self._offered_host_key = offered
-            errors["base"] = "host_key_changed"
-            placeholders["fingerprint"] = fingerprint
-            return errors, placeholders
-        except ServerAuthError as err:
-            _LOGGER.warning("Login failed: %s", err)
-            errors["base"] = "invalid_auth"
-            placeholders["error"] = async_error_text(self.hass, err)
-            return errors, placeholders
+        except ServerHostKeyError:
+            return await self._async_offer_host_key("changed_host_key")
         except ServerUpdaterError as err:
             _LOGGER.warning("Connection test failed: %s", err)
-            errors["base"] = "cannot_connect"
-            placeholders["error"] = async_error_text(self.hass, err)
-            return errors, placeholders
+            error = "invalid_auth" if isinstance(err, ServerAuthError) else "cannot_connect"
+            return self._show_form({"base": error}, {"error": async_error_text(self.hass, err)})
 
-        if conn.server_host_key:
-            data[CONF_HOST_KEY] = conn.server_host_key
-        return errors, placeholders
+        self._data[CONF_HOST_KEY] = conn.server_host_key or host_key
+        return self._finish()
 
-    @staticmethod
-    def _build_connection(data: Mapping[str, Any], host_key: str | None) -> ServerConnection:
+    def _build_connection(self, host_key: str) -> ServerConnection:
+        data = self._data
         return ServerConnection(
             host=data[CONF_HOST],
             port=data[CONF_PORT],
@@ -536,6 +579,7 @@ class ServerUpdaterConfigFlow(ConfigFlow, domain=DOMAIN):
             use_sudo=data.get(CONF_USE_SUDO, DEFAULT_USE_SUDO),
             sudo_password=data.get(CONF_SUDO_PASSWORD) or None,
             host_key=host_key,
+            private_key_file=key_file_path(self.hass, data),
         )
 
     @staticmethod

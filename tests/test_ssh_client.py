@@ -17,7 +17,13 @@ def test_kernel_flavor() -> None:
     assert _kernel_flavor("6.8.12-4-pve") == "pve"
     assert _kernel_flavor("6.1.0-25-cloud-amd64") == "cloud-amd64"
     assert _kernel_flavor("6.8.0-45-generic") == "generic"
-    assert _kernel_flavor("6.6.51+rpt-rpi-v8") is None
+    assert _kernel_flavor("6.6.51+rpt-rpi-v8") == "rpi-v8"
+    assert _kernel_flavor("6.12.41+deb13-amd64") == "amd64"
+    assert _kernel_flavor("6.12.41+deb13-cloud-amd64") == "cloud-amd64"
+    assert _kernel_flavor("6.5.0-0.deb12.4-amd64") == "amd64"
+    assert _kernel_flavor("6.12.0-rc3-amd64") == "amd64"
+    assert _kernel_flavor("6.1.21-v8+") == "v8+"
+    assert _kernel_flavor("6.12.9") == ""
 
 
 def test_newest_kernel() -> None:
@@ -26,6 +32,16 @@ def test_newest_kernel() -> None:
     assert _newest_kernel("6.8.12-9-pve", ["6.8.12-11-pve"]) == "6.8.12-11-pve"
     # Other flavors don't count.
     assert _newest_kernel("6.1.0-25-amd64", ["6.1.0-25-amd64", "6.1.0-26-cloud-amd64"]) == "6.1.0-25-amd64"
+    # Also not with the version format of Debian 13 and Raspberry Pi OS.
+    assert _newest_kernel(
+        "6.12.41+deb13-amd64", ["6.12.41+deb13-amd64", "6.12.48+deb13-cloud-amd64"]
+    ) == "6.12.41+deb13-amd64"
+    assert _newest_kernel(
+        "6.12.41+deb13-amd64", ["6.12.41+deb13-amd64", "6.12.48+deb13-amd64"]
+    ) == "6.12.48+deb13-amd64"
+    assert _newest_kernel(
+        "6.6.51+rpt-rpi-v7", ["6.6.51+rpt-rpi-v7", "6.6.51+rpt-rpi-v8"]
+    ) == "6.6.51+rpt-rpi-v7"
     # Running kernel newer than anything in /boot (old ones cleaned up).
     assert _newest_kernel("6.8.12-9-pve", ["6.8.12-4-pve"]) == "6.8.12-9-pve"
     # No kernels in /boot (e.g. Raspberry Pi): nothing to compare.

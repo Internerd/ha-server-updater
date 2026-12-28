@@ -12,6 +12,8 @@ OPNSENSE_PLATFORMS = ["update"]
 # Config / options keys not already provided by homeassistant.const
 CONF_PRIVATE_KEY = "private_key"
 CONF_PRIVATE_KEY_PASSPHRASE = "private_key_passphrase"
+# Read from this file on every connection instead of storing the key.
+CONF_PRIVATE_KEY_FILE = "private_key_file"
 CONF_USE_SUDO = "use_sudo"
 CONF_SUDO_PASSWORD = "sudo_password"
 CONF_REFRESH_APT_CACHE = "refresh_apt_cache"
@@ -23,7 +25,10 @@ CONF_HOST_KEY = "host_key"
 CONF_SYSTEM = "system"
 SYSTEM_OPNSENSE = "opnsense"
 CONF_API_SECRET = "api_secret"
-# Config flow only: confirm a changed host key shown to the user.
+# Set from starting an upgrade until its outcome is known, so that it can still
+# be reported (and the server rebooted) if Home Assistant restarts meanwhile.
+CONF_PENDING_UPGRADE = "pending_upgrade"
+# Config flow only: confirm the host key shown to the user.
 CONF_ACCEPT_HOST_KEY = "accept_new_host_key"
 
 DEFAULT_PORT = 22
@@ -38,7 +43,15 @@ MIN_SCAN_INTERVAL_MINUTES = 15
 CONNECT_TIMEOUT = 15
 COMMAND_TIMEOUT = 60
 UPDATE_TIMEOUT = 1800
+# Upgrades run as this transient systemd unit, independent of the SSH session.
+UPGRADE_UNIT = "server-updater-upgrade.service"
+UPGRADE_POLL_INTERVAL = 5
+# Keep trying to reach the server again for this long during an upgrade.
+UPGRADE_RECONNECT_TIMEOUT = 900
+UPGRADE_UNIT_TIMEOUT = 7200
 REBOOT_TIMEOUT = 20
+# The boot time is calculated from the uptime, so it varies slightly.
+BOOT_TIME_TOLERANCE = 60
 # After a reboot, wait before re-checking the server so the check doesn't
 # run against the still shutting-down (or not yet booted) system.
 REBOOT_REFRESH_DELAY = 180
@@ -53,6 +66,7 @@ SERVICE_RESTART_TIMEOUT = 300
 # a mirror that is mid-sync a moment to catch up.
 APT_FETCH_RETRY_DELAY = 30
 REGISTRY_TIMEOUT = 15
+REGISTRY_MAX_REDIRECTS = 5
 
 MAX_PACKAGE_ATTRIBUTE = 50
 MAX_REBOOT_PACKAGES_IN_ISSUE = 10

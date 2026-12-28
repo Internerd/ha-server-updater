@@ -86,7 +86,7 @@ async def test_configured_language(
     hass.config.language = language
     fake = FakeServer()
     fake.add_upgrade("openssl")
-    fake.failures["dist-upgrade"] = (100, "dpkg broken")
+    fake.upgrade_error = "dpkg broken"
     entry, _ = await setup_server(hass, servers, fake=fake)
 
     state = hass.states.async_all("update")[0]
