@@ -41,7 +41,7 @@ def _allowed(command: str, rules: list[str]) -> bool:
     return False
 
 
-@pytest.mark.parametrize("readme", ["README.md", "README.en.md"])
+@pytest.mark.parametrize("readme", ["README.md", "README.de.md"])
 async def test_rule_covers_all_commands(hass, servers, readme, freezer) -> None:
     fakes = []
     for systemd in (True, False):
@@ -89,4 +89,4 @@ async def test_rule_covers_all_commands(hass, servers, readme, freezer) -> None:
 
 
 def test_same_rule_in_both_languages() -> None:
-    assert _rules("README.md") == _rules("README.en.md")
+    assert _rules("README.md") == _rules("README.de.md")
