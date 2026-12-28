@@ -41,7 +41,9 @@ from .const import (
     REBOOT_RETRY_INTERVAL,
     REBOOT_WATCH_TIMEOUT,
     SYSTEM_OPNSENSE,
+    SYSTEM_WINDOWS,
     UPGRADE_UNIT_TIMEOUT,
+    WINDOWS_REBOOT_WATCH_TIMEOUT,
 )
 from .opnsense import OPNsenseConnection
 from .reporting import async_report
@@ -54,8 +56,11 @@ from .ssh_client import (
     split_restartable_services,
 )
 from .texts import async_text
+from .windows import WindowsConnection
 
 _LOGGER = logging.getLogger(__name__)
+
+Connection = ServerConnection | OPNsenseConnection | WindowsConnection
 
 
 def _translation(err: ServerUpdaterError) -> dict[str, Any]:
@@ -102,12 +107,22 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
     def is_opnsense(self) -> bool:
         return self.entry.data.get(CONF_SYSTEM) == SYSTEM_OPNSENSE
 
+    @property
+    def is_windows(self) -> bool:
+        return self.entry.data.get(CONF_SYSTEM) == SYSTEM_WINDOWS
+
+    @property
+    def is_linux(self) -> bool:
+        return not self.is_opnsense and not self.is_windows
+
     def build_connection(
         self, on_upgrade_pending: Callable[[bool], None] | None = None
-    ) -> ServerConnection | OPNsenseConnection:
+    ) -> Connection:
         data = self.entry.data
         if self.is_opnsense:
             return OPNsenseConnection.from_data(self.hass, data)
+        if self.is_windows:
+            return WindowsConnection(self.hass, data, on_upgrade_pending)
         return ServerConnection(
             host=data[CONF_HOST],
             port=data.get(CONF_PORT, 22),
@@ -136,14 +151,17 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
         )
 
     async def _async_update_data(self) -> UpdateCheckResult:
-        if self.is_opnsense and self.busy and self.data is not None:
-            # OPNsense runs one firmware operation at a time, so a check
+        if not self.is_linux and self.busy and self.data is not None:
+            # OPNsense and Windows run one update operation at a time, so a check
             # can't run during an update; it follows once that is finished.
             return self.data
         try:
             async with self.build_connection() as conn:
                 result = await conn.async_check_updates()
         except (ServerAuthError, ServerHostKeyError) as err:
+            if self.is_windows and self.rebooting:
+                # Logging in fails until the domain can be reached again.
+                raise UpdateFailed(**_translation(err)) from err
             # Starts the reauthentication flow (Settings > Devices & services).
             raise ConfigEntryAuthFailed(**_translation(err)) from err
         except ServerUpdaterError as err:
@@ -193,6 +211,8 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
             return
 
         reasons = []
+        if self.is_windows:
+            reasons.append(async_text(self.hass, "reboot_reason_windows"))
         if result.kernel_reboot_required:
             reasons.append(
                 async_text(
@@ -291,7 +311,7 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
 
     async def _async_upgrade(
         self,
-        connection: ServerConnection | OPNsenseConnection,
+        connection: Connection,
         run: Callable[[Any], Awaitable[bool | None]],
         reboot: bool,
         package_count: int | None,
@@ -370,9 +390,10 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
         Re-checks after REBOOT_REFRESH_DELAY (refreshing right away would hit
         the shutting-down server), then every REBOOT_RETRY_INTERVAL until the
         server is reachable, was booted since and - on Proxmox VE - all
-        autostart guests run again, or REBOOT_WATCH_TIMEOUT has passed.
+        autostart guests run again, or the timeout has passed.
         """
-        self._reboot_deadline = dt_util.utcnow() + timedelta(seconds=REBOOT_WATCH_TIMEOUT)
+        timeout = WINDOWS_REBOOT_WATCH_TIMEOUT if self.is_windows else REBOOT_WATCH_TIMEOUT
+        self._reboot_deadline = dt_util.utcnow() + timedelta(seconds=timeout)
         self.rebooting = True
         self.async_update_listeners()
         self._async_schedule_reboot_check(REBOOT_REFRESH_DELAY)

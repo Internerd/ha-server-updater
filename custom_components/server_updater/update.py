@@ -39,6 +39,9 @@ async def async_setup_entry(
     if system.is_opnsense:
         async_add_entities([OPNsenseUpdateEntity(system)])
         return
+    if system.is_windows:
+        async_add_entities([WindowsUpdateEntity(system)])
+        return
     async_add_entities([SystemUpdateEntity(system)])
 
     coordinator: ContainerCoordinator = hass.data[DOMAIN][entry.entry_id]["docker"]
@@ -101,8 +104,11 @@ class SystemUpdateEntity(ServerUpdaterEntity, UpdateEntity):
             return installed
         if data.new_os_version and data.new_os_version != installed:
             return data.new_os_version
-        key = "version_one_package" if data.update_count == 1 else "version_packages"
-        return async_text(self.hass, key, version=installed, count=data.update_count)
+        return self._version_with_count(installed, data.update_count)
+
+    def _version_with_count(self, version: str, count: int) -> str:
+        key = "version_one_package" if count == 1 else "version_packages"
+        return async_text(self.hass, key, version=version, count=count)
 
     def version_is_newer(self, latest_version: str, installed_version: str) -> bool:
         """Any other version is a pending update.
@@ -117,7 +123,7 @@ class SystemUpdateEntity(ServerUpdaterEntity, UpdateEntity):
         data = self._data
         if data is None or data.update_count == 0:
             return None
-        summary = ", ".join(pkg.name for pkg in data.packages)
+        summary = ", ".join(pkg.kb or pkg.name for pkg in data.packages)
         if len(summary) > MAX_RELEASE_SUMMARY:
             summary = summary[: MAX_RELEASE_SUMMARY - 1].rsplit(", ", 1)[0] + " …"
         return summary
@@ -145,7 +151,7 @@ class SystemUpdateEntity(ServerUpdaterEntity, UpdateEntity):
         )
 
     async def async_install(self, version: str | None, backup: bool, **kwargs) -> None:
-        """Run apt-get update && dist-upgrade on the server (without reboot)."""
+        """Install the pending updates (without reboot)."""
         await self.coordinator.async_apply_updates(reboot=False)
 
 
@@ -175,6 +181,27 @@ class OPNsenseUpdateEntity(SystemUpdateEntity):
         if notes is None or not self._data.update_reboots:
             return notes
         return f"{async_text(self.hass, 'opnsense_reboot_warning')}\n\n{notes}"
+
+
+class WindowsUpdateEntity(SystemUpdateEntity):
+    """Pending Windows updates; the versions are builds of Windows."""
+
+    _attr_translation_key = "windows"
+
+    def _version_with_count(self, version: str, count: int) -> str:
+        key = "version_one_update" if count == 1 else "version_updates"
+        return async_text(self.hass, key, version=version, count=count)
+
+    async def async_release_notes(self) -> str | None:
+        data = self._data
+        if data is None or data.update_count == 0:
+            return None
+        return "\n".join(
+            f"- [{pkg.name}](https://support.microsoft.com/help/{pkg.kb.removeprefix('KB')})"
+            if pkg.kb
+            else f"- {pkg.name}"
+            for pkg in data.packages
+        )
 
 
 class ContainerUpdateEntity(ContainerEntity, UpdateEntity):

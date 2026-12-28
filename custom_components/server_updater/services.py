@@ -111,13 +111,16 @@ async def _async_require_admin(hass: HomeAssistant, call: ServiceCall) -> None:
 def _resolve_entry_ids(hass: HomeAssistant, device_ids: list[str] | None) -> list[str]:
     """Map selected devices (server or container devices) to loaded config entries.
 
-    Without a selection, all loaded Linux servers are maintained.
+    Without a selection, all loaded Linux servers are maintained. Windows servers
+    have to be selected.
     """
     loaded = hass.data.get(DOMAIN, {})
     if not device_ids:
         # OPNsense reboots on its own and takes the network down with it, so
-        # it must not be swept up in maintenance of "all servers".
-        return [e for e, data in loaded.items() if not data["apt"].is_opnsense]
+        # it must not be swept up in maintenance of "all servers". Neither
+        # must a Windows server: a reboot of e.g. a domain controller or
+        # Hyper-V host affects others, so it has to be asked for.
+        return [e for e, data in loaded.items() if data["apt"].is_linux]
 
     registry = dr.async_get(hass)
     entry_ids: list[str] = []
@@ -157,7 +160,8 @@ async def _async_maintain(
 ) -> dict[str, Any]:
     data = hass.data[DOMAIN][entry_id]
     apt: ServerUpdaterCoordinator = data["apt"]
-    docker: ContainerCoordinator = data["docker"]
+    # None for Windows.
+    docker: ContainerCoordinator | None = data["docker"]
     reboot_mode = options.get(ATTR_REBOOT, REBOOT_IF_REQUIRED)
 
     result: dict[str, Any] = {
@@ -179,7 +183,7 @@ async def _async_maintain(
             await apt.async_apply_updates(reboot=False)
             result["packages_updated"] = count
 
-        if options.get(ATTR_UPDATE_CONTAINERS):
+        if docker and options.get(ATTR_UPDATE_CONTAINERS):
             pending = [
                 name
                 for name, status in docker.containers.items()
@@ -189,7 +193,7 @@ async def _async_maintain(
                 await docker.async_install_update(name)
                 result["containers_updated"].append(name)
 
-        if options.get(ATTR_PRUNE_IMAGES) and docker.docker_available:
+        if docker and options.get(ATTR_PRUNE_IMAGES) and docker.docker_available:
             await docker.async_prune_images()
             result["images_pruned"] = True
 
