@@ -378,3 +378,26 @@ async def test_error_mapping(hass, raised, expected, key) -> None:
     ):
         await WindowsConnection(hass, DATA).async_test_connection()
     assert caught.value.translation_key == key
+
+
+@pytest.mark.parametrize("failures", [1, 99])
+async def test_retry_if_windows_cannot_start_a_session(hass, monkeypatch, failures) -> None:
+    monkeypatch.setattr(windows, "_HOST_PROCESS_RETRY_DELAYS", (0, 0))
+    attempts = []
+
+    def _run_once(*args):
+        attempts.append(1)
+        if len(attempts) <= failures:
+            raise WSManFaultError(0x80040154, "dc", "no host process", None, None, None)
+        return '{"admin": true}'
+
+    monkeypatch.setattr(WindowsConnection, "_run_once", _run_once)
+    connection = WindowsConnection(hass, DATA)
+    if failures == 1:
+        await connection.async_test_connection()
+        assert len(attempts) == 2
+    else:
+        with pytest.raises(ServerCommandError) as caught:
+            await connection.async_test_connection()
+        assert "no host process" in caught.value.translation_placeholders["error"]
+        assert len(attempts) == 3

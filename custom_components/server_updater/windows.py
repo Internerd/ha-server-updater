@@ -56,6 +56,10 @@ REGISTRY_KEY = r"HKLM:\SOFTWARE\HA Server Updater"
 
 # Windows' error code for "access denied" as a WS-Management fault.
 _FAULT_ACCESS_DENIED = 5
+# "The WSMan service could not launch a host process": happens now and then,
+# e.g. right after another session. No script has been run then.
+_FAULT_HOST_PROCESS = 0x80040154
+_HOST_PROCESS_RETRY_DELAYS = (2, 5, 10)
 
 _PRELUDE = r"""
 $ErrorActionPreference = 'Stop'
@@ -407,41 +411,19 @@ class WindowsConnection:
         """Run a script and return its output; blocking."""
         # Only needed for Windows servers, so not loaded for everyone.
         import requests
-        from pypsrp.complex_objects import PSInvocationState
         from pypsrp.exceptions import AuthenticationError, WinRMError, WSManFaultError
-        from pypsrp.powershell import PowerShell, RunspacePool
-        from pypsrp.wsman import WSMan
         from spnego.exceptions import SpnegoError
 
-        deadline = time.monotonic() + timeout
         try:
-            # Without HTTPS, the messages themselves are encrypted (NTLM).
-            with (
-                WSMan(
-                    self._host,
-                    port=self._port,
-                    # NTLM would look for a domain called "." otherwise.
-                    username=self._username.removeprefix(".\\"),
-                    password=self._password,
-                    ssl=self._ssl,
-                    cert_validation=self._verify_ssl,
-                    auth="negotiate",
-                    connection_timeout=CONNECT_TIMEOUT,
-                    no_proxy=True,
-                ) as wsman,
-                RunspacePool(wsman) as pool,
-            ):
-                shell = PowerShell(pool)
-                shell.add_script(script).add_parameters(parameters)
-                shell.begin_invoke()
-                while shell.state == PSInvocationState.RUNNING:
-                    if time.monotonic() >= deadline:
-                        shell.stop()
-                        raise ServerCommandError("command_timeout", command=label)
-                    shell.poll_invoke()
-                if shell.output:
-                    return str(shell.output[-1])
-                return "; ".join(str(error) for error in shell.streams.error)
+            for delay in _HOST_PROCESS_RETRY_DELAYS:
+                try:
+                    return self._run_once(label, script, timeout, parameters)
+                except WSManFaultError as err:
+                    if err.code != _FAULT_HOST_PROCESS:
+                        raise
+                    _LOGGER.debug("%s refused a session, retrying: %s", self._host, err)
+                    time.sleep(delay)
+            return self._run_once(label, script, timeout, parameters)
         except AuthenticationError as err:
             raise ServerAuthError(
                 "windows_login_rejected", host=self._host, username=self._username
@@ -462,6 +444,42 @@ class WindowsConnection:
             ) from err
         except (requests.RequestException, WinRMError, SpnegoError, OSError, ValueError) as err:
             raise ServerConnectionError("connect_failed", host=self._host, error=err) from err
+
+    def _run_once(
+        self, label: str, script: str, timeout: int, parameters: dict[str, Any]
+    ) -> str:
+        from pypsrp.complex_objects import PSInvocationState
+        from pypsrp.powershell import PowerShell, RunspacePool
+        from pypsrp.wsman import WSMan
+
+        deadline = time.monotonic() + timeout
+        # Without HTTPS, the messages themselves are encrypted (NTLM).
+        with (
+            WSMan(
+                self._host,
+                port=self._port,
+                # NTLM would look for a domain called "." otherwise.
+                username=self._username.removeprefix(".\\"),
+                password=self._password,
+                ssl=self._ssl,
+                cert_validation=self._verify_ssl,
+                auth="negotiate",
+                connection_timeout=CONNECT_TIMEOUT,
+                no_proxy=True,
+            ) as wsman,
+            RunspacePool(wsman) as pool,
+        ):
+            shell = PowerShell(pool)
+            shell.add_script(script).add_parameters(parameters)
+            shell.begin_invoke()
+            while shell.state == PSInvocationState.RUNNING:
+                if time.monotonic() >= deadline:
+                    shell.stop()
+                    raise ServerCommandError("command_timeout", command=label)
+                shell.poll_invoke()
+            if shell.output:
+                return str(shell.output[-1])
+            return "; ".join(str(error) for error in shell.streams.error)
 
 
 def _parse_check(answer: dict[str, Any], now: float) -> UpdateCheckResult:

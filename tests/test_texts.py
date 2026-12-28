@@ -49,7 +49,7 @@ def test_same_texts_in_both_languages() -> None:
         for file in ("translations/de.json", "translations/en.json", "strings.json")
     )
     assert paths(german) == paths(english)
-    assert strings == german
+    assert strings == english
 
 
 def test_no_german_in_the_code() -> None:
