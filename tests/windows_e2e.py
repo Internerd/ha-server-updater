@@ -7,18 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 DEFENDER_SIGNATURES = "e0789628-ce08-4437-be74-2495b842f43b"
-EVERYTHING = r"""
-$found = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher().Search('IsInstalled=0')
-ConvertTo-Json -Compress -Depth 4 @{ code = $found.ResultCode; all = @(foreach ($u in $found.Updates) {
-    @{ title = $u.Title; optional = $u.BrowseOnly; hidden = $u.IsHidden; type = $u.Type; size = $u.MaxDownloadSize
-       categories = @(foreach ($c in $u.Categories) { $c.Name }) } }) }
-"""
 COMPONENT = Path(__file__).parent.parent / "custom_components" / "server_updater"
 
 
@@ -119,7 +114,14 @@ async def main() -> None:
     print(f"installation took {time.time() - started:.0f} s")
     assert pending == [True, False]
     print("afterwards:", await connect().async_check_updates())
-    print(await connect()._async_run("everything", EVERYTHING, 600))
+
+    # Leaves time to cancel it, which only works if a reboot is pending.
+    assert "/t 5 " in windows._REBOOT_SCRIPT
+    windows._REBOOT_SCRIPT = windows._REBOOT_SCRIPT.replace("/t 5 ", "/t 300 ")
+    await connect().async_reboot()
+    await connect().async_reboot()
+    subprocess.run(["shutdown", "/a"], check=True)
+    print("reboot requested and cancelled")
 
 
 asyncio.run(main())
