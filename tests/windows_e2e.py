@@ -40,6 +40,7 @@ _module(
     CONF_USERNAME="username",
     CONF_VERIFY_SSL="verify_ssl",
 )
+_module("homeassistant.util", dt=None)
 _module("server_updater")
 sys.modules["server_updater"].__path__ = [str(COMPONENT)]
 

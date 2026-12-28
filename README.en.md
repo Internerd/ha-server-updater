@@ -9,8 +9,9 @@
 
 A Home Assistant custom integration that checks Linux servers (Debian, Ubuntu,
 Proxmox VE) for available package updates over SSH, and can start updates and
-reboots directly from Home Assistant. OPNsense firewalls can be checked for
-updates and updated through their API (see [OPNsense](#opnsense)).
+reboots directly from Home Assistant. The same goes for Windows updates
+on [Windows Server](#windows-server) over WinRM and firmware updates on
+[OPNsense](#opnsense) firewalls through their API.
 
 You can configure any number of servers, each as its own config entry with its
 own device and entities.
@@ -28,6 +29,7 @@ English. Log messages are always in English.
 - [Proxmox VE: autostart guests](#proxmox-ve-autostart-guests)
 - [Maintenance action for automations](#maintenance-action-for-automations)
 - [Docker container updates](#docker-container-updates)
+- [Windows Server](#windows-server)
 - [OPNsense](#opnsense)
 - [Installation](#installation)
 - [Setup](#setup)
@@ -235,8 +237,9 @@ after another:
 5. if no reboot follows: optionally restart outdated services
    (`restart_services`, see needrestart).
 
-Without `servers`, all Linux servers are maintained (OPNsense isn't). A failure on one server doesn't
-stop the others; at the end the action raises an error listing all failed
+Without `servers`, all Linux servers are maintained.
+[Windows servers](#windows-server) have to be selected, OPNsense isn't
+supported. A failure on one server doesn't stop the others; at the end the action raises an error listing all failed
 servers or, with `response_variable`, returns a summary per server:
 
 ```yaml
@@ -366,6 +369,74 @@ Home Assistant* to the registry (not from the target server). The install button
 also needs Docker Compose v2 on the server, and the Compose file must be
 reachable at the path Docker recorded when the container was created.
 
+## Windows Server
+
+Searches for and installs Windows updates, plus reboot, "Reboot required",
+"Reachable" and "Last boot". There are no Docker features for Windows.
+
+**Windows Server 2019, 2022 and 2025** are supported, with and without a domain.
+Server 2016 is likely to work too, but isn't tested: Microsoft's support ends on
+January 12, 2027.
+
+The integration uses WinRM (Windows Remote Management), which is enabled on
+Windows Server by default. Nothing has to be installed on the server. If WinRM
+was turned off, run this in PowerShell as an administrator:
+
+```powershell
+Enable-PSRemoting -Force
+```
+
+**Setup**
+
+1. Choose an account with administrator rights on the server. In a domain, that
+   is best a dedicated domain account in the "Administrators" group of the
+   servers in question.
+2. In Home Assistant choose *Add integration → Server Updater → Windows Server*.
+   Username: `user` for a local account, `DOMAIN\user` or `user@domain` for a
+   domain account.
+
+**Local account other than "Administrator"**: Windows strips such accounts of
+their administrator rights when they log in over the network. This can be turned
+off in PowerShell as an administrator. It then applies to all local
+administrator accounts and all remote access to this server, so only do it with
+strong passwords:
+
+```powershell
+New-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System -Name LocalAccountTokenFilterPolicy -Value 1 -PropertyType DWord -Force
+```
+
+**HTTP or HTTPS**: login and content are encrypted over HTTP (port 5985) as well
+(NTLM). But only HTTPS (port 5986) with a certificate Home Assistant trusts can
+verify the server's identity. HTTPS has to be set up on the server first. In
+domains that forbid NTLM, logging in doesn't work, as Kerberos isn't supported.
+
+**Behaviour**
+
+- **Versions** are Windows build numbers, e.g. `20348.4171`. If an update names
+  the new build, that is the latest version; otherwise it shows the number of
+  updates, e.g. `20348.4171 (+1 update)`. The release notes link to the KB
+  articles.
+- **Update source** is the one configured on the server. A WSUS therefore still
+  applies; only what is approved there is shown.
+- **Neither shown nor installed**: drivers, optional updates (including
+  previews), upgrades to a new Windows version, and Microsoft Defender's
+  signatures, which Windows keeps up to date by itself.
+- **Installation**: Windows doesn't allow it from a remote session. The
+  integration therefore creates the scheduled task `HA Server Updater`, which
+  runs as SYSTEM and removes itself afterwards. It keeps running if the
+  connection drops or Home Assistant restarts. Its outcome is stored in the
+  registry under `HKLM\SOFTWARE\HA Server Updater`.
+- **Reboots** only happen on request: through the "Reboot" and "Update and
+  reboot" buttons, the repair notice or the maintenance action. Windows completes
+  updates while shutting down and booting, so
+  [reboot monitoring](#reboot-monitoring-events--notifications) waits up to an
+  hour here.
+- **Maintenance action**: `run_maintenance` only includes Windows servers selected
+  under `servers`. Rebooting a domain controller or Hyper-V host affects other
+  systems too and shouldn't happen in passing.
+- If the search fails, the entity becomes "unavailable" instead of wrongly
+  reporting "up to date".
+
 ## OPNsense
 
 For OPNsense firewalls there is deliberately only the minimum: **one** `update`
@@ -437,8 +508,8 @@ installation, HACS doesn't notify you about updates.
 ## Setup
 
 Settings → Devices & services → Add integration → "Server Updater" → "Linux
-server" (for firewalls see [OPNsense](#opnsense)). Everything
-is on a single page, so if the connection test fails you can correct individual
+server" (see also [Windows Server](#windows-server) and [OPNsense](#opnsense)).
+Everything is on a single page, so if the connection test fails you can correct individual
 fields and submit again without starting over:
 
 - **Name, host/IP, SSH port, username**
@@ -563,8 +634,8 @@ Both amount to full root access.
 
 ## Requirements on the target server
 
-- Debian, Ubuntu or Proxmox VE (apt-based); for firewalls see
-  [OPNsense](#opnsense)
+- Debian, Ubuntu or Proxmox VE (apt-based); see also
+  [Windows Server](#windows-server) and [OPNsense](#opnsense)
 - A reachable SSH server
 - `sudo` installed, if `use_sudo` is enabled
 - Optional, for Docker container updates: Docker installed and reachable over SSH

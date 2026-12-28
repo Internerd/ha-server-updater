@@ -6,6 +6,15 @@ Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **Windows Server** (2019, 2022 und 2025, mit und ohne Domäne): Windows-Updates
+  suchen und installieren, Neustart-Bedarf anzeigen und Neustarts auslösen. Läuft
+  über WinRM, auf dem Server muss nichts installiert werden. Einrichtung und
+  Verhalten stehen in der README unter „Windows Server“.
+- `run_maintenance` kann auch Windows-Server warten, aber nur ausdrücklich
+  ausgewählte.
+
 ## [0.11.0] - 2026-12-27
 
 Viele Ideen dieser Version stammen aus dem Fork von Graham Crockford
