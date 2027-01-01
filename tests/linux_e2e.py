@@ -45,6 +45,8 @@ CMD ["/sbin/init"]
 DNF = """
 RUN dnf -y -q install --disablerepo='*updates*' openssh-server sudo systemd \
     procps-ng shadow-utils {plugins} >/dev/null
+# The current systemd doesn't run with the OpenSSL of older images.
+RUN dnf -y -q upgrade --disablerepo='*updates*' openssl-libs >/dev/null
 RUN systemctl enable sshd && useradd -m -s /bin/bash ha_updater
 CMD ["/sbin/init"]
 """
@@ -91,7 +93,7 @@ class E2E:
         self.pending: list[bool] = []
         self.host_key: str | None = None
         self.port = 0
-        self.started = self.host_uptime = 0.0
+        self.started = 0.0
 
     def connect(self, username: str = USER, **kwargs) -> ServerConnection:
         return ServerConnection(
@@ -118,7 +120,6 @@ class E2E:
         )
         docker("run", "-d", "--name", NAME, "-p", "127.0.0.1::22", *options, NAME)
         self.started = time.time()
-        self.host_uptime = float(Path("/proc/uptime").read_text().split()[0])
         self._read_port()
         home = f"/home/{USER}"
         put(f"{home}/.ssh/authorized_keys", self.key.export_public_key().decode())
@@ -223,10 +224,12 @@ class E2E:
             await conn.async_apply_updates()
 
         if self.family == "dnf":
-            # needs-restarting takes the processes of a container for younger than
-            # they are, by the uptime of its host; so wait that long.
+            # In a container, DNF 4's needs-restarting takes processes for younger
+            # than they are, by the uptime of the host; so wait until the services
+            # that the upgrade just restarted count as started in the past.
             print("== Updating a library later")
-            await asyncio.sleep(max(0, self.started + self.host_uptime + 15 - time.time()))
+            uptime = float(Path("/proc/uptime").read_text().split()[0])
+            await asyncio.sleep(max(0, self.started + uptime + 10 - time.time()))
             sh("dnf -y -q reinstall glibc")
             print(sh("dnf -q needs-restarting -s; echo rc=$?; dnf -q needs-restarting -r; echo rc=$?"))
             after = await self.check()

@@ -86,8 +86,8 @@ Einstellungen-Symbol).
   z. B. `Proxmox VE 9.0.11`; „Überspringen“ gilt dann, bis die nächste Version
   erscheint. Die Entität ist genau dann „an“, wenn Updates anstehen.
 - **Versionshinweise**: Tabelle aller Pakete mit installierter und neuer
-  Version (aus `apt list --upgradable`).
-- **Installieren**: führt `apt-get update && apt-get dist-upgrade` aus (ohne
+  Version.
+- **Installieren**: installiert alle Paket-Updates (ohne
   Neustart, Fortschritt wird angezeigt). Für Update mit anschließendem
   Neustart weiterhin den Button `Aktualisieren und neu starten` verwenden.
   Schlägt der Download einzelner Pakete fehl (z. B. `404 Not Found`, weil
@@ -192,7 +192,8 @@ apt install needrestart
 ```
 
 Die Integration ermittelt dann bei jeder Abfrage per `needrestart -b` die
-betroffenen Dienste. Sensor `Neu zu startende Dienste` und Button `Dienste
+betroffenen Dienste. (Für Fedora, RHEL und Alpine siehe
+[unten](#fedora-rhel-und-alpine).) Sensor `Neu zu startende Dienste` und Button `Dienste
 neu starten` erscheinen bei der nächsten Abfrage nach der Installation von
 selbst (kein Neuladen nötig).
 
@@ -807,9 +808,11 @@ angemeldeten Benutzers.
   der Sudo-Test in `async_test_connection` fehl
 
 **`apt-get update` schlägt fehl / Paketliste wirkt veraltet**
-- Wird nur als Warnung geloggt, die Prüfung läuft mit der vorhandenen
-  Paketliste weiter. Meist fehlende Root-Rechte (siehe Sudo-Konfiguration)
-  oder kein Internetzugang auf dem Zielserver
+- Unter Fedora und RHEL (`dnf`) schlägt stattdessen die Prüfung fehl; die Meldung
+  nennt die Ursache
+- Sonst wird das nur als Warnung geloggt, und die Prüfung läuft mit der vorhandenen
+  Paketliste weiter. Meist fehlen Root-Rechte (siehe Sudo-Konfiguration)
+  oder der Internetzugang auf dem Zielserver
 - Lässt sich in den Optionen des Config Entry deaktivieren
   ("Paketliste vor jeder Prüfung aktualisieren")
 

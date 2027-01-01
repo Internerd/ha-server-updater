@@ -86,8 +86,8 @@ icon).
   `Proxmox VE 9.0.11`; "Skip" then applies until the next version comes out.
   The entity is "on" exactly while updates are pending.
 - **Release notes**: a table of all packages with their installed and new
-  version (from `apt list --upgradable`).
-- **Install**: runs `apt-get update && apt-get dist-upgrade` (without a reboot,
+  version.
+- **Install**: installs all package updates (without a reboot,
   progress is shown). To update and then reboot, use the `Update and reboot`
   button. If some packages fail to download (e.g. `404 Not Found` because the
   mirror is being synchronized), the package lists are refreshed after 30 s,
@@ -187,7 +187,8 @@ apt install needrestart
 ```
 
 The integration then finds the affected services at every check with
-`needrestart -b`. The `Services to restart` sensor and the `Restart services`
+`needrestart -b`. (For Fedora, RHEL and Alpine, see
+[below](#fedora-rhel-and-alpine).) The `Services to restart` sensor and the `Restart services`
 button appear by themselves at the next check after installing it (no reload
 needed).
 
@@ -772,7 +773,8 @@ the update runs as a background process, with its output in
   `async_test_connection` fails
 
 **`apt-get update` fails / the package list seems outdated**
-- This is only logged as a warning, and the check continues with the existing
+- On Fedora and RHEL (`dnf`), the check fails instead; the message names the cause
+- Otherwise, this is only logged as a warning, and the check continues with the existing
   package list. The cause is usually missing root rights (see Sudo configuration)
   or no internet access on the target server
 - You can turn it off in the options of the config entry ("Refresh package list
