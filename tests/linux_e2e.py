@@ -43,7 +43,7 @@ CMD ["/sbin/init"]
 """
 # Fedora's sshd and sudo come from the release itself, without updates.
 DNF = """
-RUN dnf -y -q install --disablerepo='*updates*' openssh-server sudo systemd \
+RUN dnf -y -q install --disablerepo='*updates*' openssh-server sudo systemd dbus \
     procps-ng shadow-utils {plugins} >/dev/null
 # The current systemd doesn't run with the OpenSSL of older images.
 RUN dnf -y -q upgrade --disablerepo='*updates*' openssl-libs >/dev/null

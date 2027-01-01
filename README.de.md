@@ -775,7 +775,8 @@ Bricht diese ab oder startet Home Assistant neu, läuft das Update zu Ende; die
 Integration verbindet sich wieder und meldet das Ergebnis. Bei „Updaten und
 neustarten“ wird auch der Neustart nachgeholt, sofern das Update vor höchstens
 zwei Stunden gestartet wurde. Eine unterbrochene Wartungsaktion wird dagegen
-nicht fortgesetzt. Ohne das nötige sudo-Recht oder ohne laufendes systemd läuft
+nicht fortgesetzt. Ohne das nötige sudo-Recht oder ohne laufendes systemd
+(Benutzer außer root brauchen auch D-Bus, das nur sehr minimalen Systemen fehlt) läuft
 das Update wie bis 0.10 in der SSH-Sitzung. Alpine hat kein systemd; dort läuft das
 Update als Hintergrundprozess, mit der Ausgabe in `~/.server-updater-upgrade` des
 angemeldeten Benutzers.

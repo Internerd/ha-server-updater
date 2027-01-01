@@ -740,7 +740,8 @@ connection. If that breaks or Home Assistant restarts, the update still runs to
 completion; the integration reconnects and reports the result. For "Update and
 reboot", the reboot is made up for as well, provided the update was started no
 more than two hours ago. An interrupted maintenance action, however, is not
-continued. Without the required sudo permission, or if systemd isn't running, the
+continued. Without the required sudo permission, or if systemd isn't running
+(users other than root also need D-Bus, which only very minimal systems lack), the
 update runs in the SSH session, as it did up to 0.10. Alpine has no systemd; there
 the update runs as a background process, with its output in
 `~/.server-updater-upgrade` of the login user.
