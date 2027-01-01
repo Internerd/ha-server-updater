@@ -332,6 +332,10 @@ async def main() -> None:
         await e2e.run()
     except BaseException:
         for command in (
+            "echo DIAG; dnf -q needs-restarting; rpm -q --qf '%{INSTALLTIME} %{NAME}\n' glibc; date +%s;"
+            "cat /proc/uptime; stat -c %Y /proc/1; cut -d' ' -f22 /proc/$(pgrep -o sshd)/stat;"
+            "grep libc /proc/$(pgrep -o sshd)/smaps; ps -ef | head -40;"
+            "cat $(rpm -ql python3-dnf-plugins-core | grep needs_restarting.py$); echo ENDDIAG",
             "cat /etc/os-release | head -3",
             "journalctl --no-pager --lines=60 2>/dev/null",
             f"ls -la /home/{USER}/.server-updater-upgrade; cat /home/{USER}/.server-updater-upgrade/*",
