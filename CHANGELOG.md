@@ -6,6 +6,22 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.0] - 2027-01-01
+
+### Added
+
+- **Fedora, RHEL 8 or later, Rocky Linux and AlmaLinux** (`dnf`) and **Alpine
+  Linux** (`apk`): updates, reboots and nearly everything else as on Debian. The
+  README lists the differences and the sudoers rules under "Fedora, RHEL and Alpine".
+  Image-based variants (CoreOS, Silverblue, bootc) and upgrades to the next release
+  aren't supported.
+
+### Changed
+
+- The notice after an interrupted update names the command for the server's package
+  manager.
+- Messages about servers that can't be supported say which systems are.
+
 ## [0.12.1] - 2027-01-01
 
 All changes in this version come from Graham Crockford
@@ -399,7 +415,8 @@ Many ideas in this version come from the fork by Graham Crockford
 - `button` for updating, and for updating and rebooting
 - HACS compatibility (`hacs.json`, versioned `manifest.json`)
 
-[Unreleased]: https://github.com/Internerd/ha-server-updater/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/Internerd/ha-server-updater/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/Internerd/ha-server-updater/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/Internerd/ha-server-updater/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/Internerd/ha-server-updater/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Internerd/ha-server-updater/compare/v0.10.1...v0.11.0

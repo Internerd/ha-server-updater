@@ -67,7 +67,7 @@ def patch_ssh(servers, registry):
     async def _close(self):
         self._conn = None
 
-    async def _run(self, command, use_sudo=False, timeout=None, env=None):
+    async def _run(self, command, use_sudo=False, timeout=None, env=None, stdin=None):
         server = servers[self._host]
 
         def _breaks(patterns):
@@ -78,7 +78,7 @@ def patch_ssh(servers, registry):
 
         if not server.reachable or _breaks(server.breaks_before):
             raise ServerCommandError("command_failed", command=command, error="Connection lost")
-        result = server.run(command, use_sudo=use_sudo, env=env)
+        result = server.run(command, use_sudo=use_sudo, env=env, **({"stdin": stdin} if stdin else {}))
         if _breaks(server.breaks_after):
             raise ServerCommandError("command_failed", command=command, error="Connection lost")
         return result
@@ -103,14 +103,14 @@ def patch_ssh(servers, registry):
         yield
 
 
-async def setup_server(hass, servers, host="srv", fake=None, title=None, options=None):
+async def setup_server(hass, servers, host="srv", fake=None, title=None, options=None, **data):
     """Add a simulated server and set up its config entry."""
     fake = fake or FakeServer()
     servers[host] = fake
     entry = MockConfigEntry(
         domain=DOMAIN,
         title=title or host,
-        data={"host": host, "port": 22, "username": "ha", "use_sudo": True},
+        data={"host": host, "port": 22, "username": "ha", "use_sudo": True, **data},
         options=options or {},
         unique_id=f"{host}:22:ha",
     )

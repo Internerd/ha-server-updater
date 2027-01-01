@@ -53,6 +53,7 @@ from .ssh_client import (
     ServerHostKeyError,
     ServerUnsupportedError,
     ServerUpdaterError,
+    ServerUpgradeRunningError,
     UpdateCheckResult,
     split_restartable_services,
 )
@@ -172,6 +173,10 @@ class ServerUpdaterCoordinator(DataUpdateCoordinator[UpdateCheckResult]):
         except ServerUnsupportedError as err:
             self._async_create_unsupported_issue(err)
             raise UpdateFailed(**_translation(err)) from err
+        except ServerUpgradeRunningError as err:
+            if self.data is None:
+                raise UpdateFailed(**_translation(err)) from err
+            result = self.data
         except ServerUpdaterError as err:
             raise UpdateFailed(**_translation(err)) from err
         ir.async_delete_issue(self.hass, DOMAIN, self.unsupported_issue_id)

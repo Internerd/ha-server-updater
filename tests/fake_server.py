@@ -1,4 +1,4 @@
-"""A simulated Debian/Ubuntu/Proxmox VE server answering the integration's SSH commands.
+"""A simulated Linux server answering the integration's SSH commands.
 
 Patching ServerConnection._run (instead of the high-level methods) keeps
 the command building and output parsing in ssh_client.py under test. The
@@ -52,8 +52,10 @@ class FakeGuest:
 
 
 class FakeServer:
-    def __init__(self, *, proxmox: bool = False) -> None:
+    def __init__(self, *, proxmox: bool = False, manager: str = "apt-get") -> None:
         self.proxmox = proxmox
+        # Installed package managers.
+        self.managers = [manager]
         self.os_release = (
             'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nID=debian\n'
             'VERSION="12 (bookworm)"\nVERSION_ID="12"\n'
@@ -94,8 +96,10 @@ class FakeServer:
         self.upgrade_error: str | None = None
         # The systemd unit for upgrades: None, "running", "done" or "failed".
         self.systemd = True
-        # False for a system without apt, e.g. Fedora.
-        self.apt = True
+        # Services reported by the needs-restarting plugin; None if it's missing.
+        self.needs_restarting: list[str] | None = []
+        # Alpine: what the detached upgrade gets to read, i.e. a sudo password.
+        self.upgrade_stdin: str | None = None
         self.unit: str | None = None
         # How often its state is asked for while it still runs.
         self.upgrade_checks = 0
@@ -121,8 +125,14 @@ class FakeServer:
     # --- command dispatch -------------------------------------------------
 
     def run(
-        self, command: str, use_sudo: bool = False, env: dict[str, str] | None = None
+        self,
+        command: str,
+        use_sudo: bool = False,
+        env: dict[str, str] | None = None,
+        stdin: str | None = None,
     ) -> SimpleNamespace:
+        if stdin:
+            self.upgrade_stdin = stdin
         if env:
             self.env_commands.append((command, env))
             if use_sudo and self.sudo_rejects_env:
@@ -134,8 +144,11 @@ class FakeServer:
         for pattern, (status, stderr) in self.failures.items():
             if re.search(pattern, command):
                 return _result(status, "", stderr)
-        if not self.apt and re.match(r"apt(-get)? ", command):
-            return _result(127, "", f"sh: 1: {command.split()[0]}: not found")
+        name = command.split()[0]
+        if name in ("apt", "apt-get", "dnf", "apk") and not any(
+            manager.startswith(name) for manager in self.managers
+        ):
+            return _result(127, "", f"sh: 1: {name}: not found")
         for pattern, handler in self._handlers():
             match = re.fullmatch(pattern, command, re.S)
             if match:
@@ -145,8 +158,25 @@ class FakeServer:
     def _handlers(self):
         return [
             (r"apt-get --version", lambda m: _ok("apt 3.0.3 (amd64)")),
-            (r"command -v apt-get >/dev/null && echo yes \|\| echo no",
-             lambda m: _ok("yes" if self.apt else "no")),
+            (r"command -v apt-get; .*", lambda m: _ok("\n".join(
+                f"/usr/bin/{manager}" for manager in self.managers))),
+            (r"(dnf|apk) --version", lambda m: _ok("1.0")),
+            (r"dnf -q (--refresh )?check-update", self._dnf_check),
+            (r"rpm -qa --qf .*", lambda m: _ok("\n".join(
+                f"{name}.x86_64 0:{current}" for name, current, _new in self.upgradable))),
+            (r"dnf needs-restarting --help .*",
+             lambda m: _ok("no" if self.needs_restarting is None else "yes")),
+            (r"dnf -q needs-restarting -r", self._dnf_reboot_hint),
+            (r"dnf -q needs-restarting -s", lambda m: _result(
+                1 if self.needs_restarting else 0, "\n".join(self.needs_restarting))),
+            (r"apk update -q", lambda m: _ok()),
+            (r"apk upgrade --simulate", self._apk_simulate),
+            (r"(?:dnf -y --refresh|apk) upgrade", self._dist_upgrade),
+            (r"sh -c .*server-updater-upgrade.*setsid.*", self._detached_start),
+            (r"sh -c .*server-updater-upgrade.*", self._detached_state),
+            (r'tail -n 20 "\$HOME/.server-updater-upgrade/log"',
+             lambda m: _ok("\n".join(self.journal[-20:]))),
+            (r'rm -rf "\$HOME/.server-updater-upgrade"', self._detached_clear),
             (r"cat /etc/os-release", lambda m: _ok(self.os_release)),
             (r"pveversion 2>/dev/null \|\| true", lambda m: _ok(self.pve_version if self.proxmox else "")),
             (r"cat /etc/debian_version 2>/dev/null \|\| true", lambda m: _ok(self.debian_version)),
@@ -157,10 +187,13 @@ class FakeServer:
             (r"cat /var/run/reboot-required.pkgs 2>/dev/null \|\| true",
              lambda m: _ok("\n".join(self.reboot_required_pkgs))),
             (r"uname -r && .*", lambda m: _ok("\n".join(
-                [self.running_kernel, *(f"/boot/vmlinuz-{k}" for k in self.kernels)]))),
+                [self.running_kernel, *(
+                    f"{'/lib/modules/' if 'apk' in self.managers else '/boot/vmlinuz-'}{k}"
+                    for k in self.kernels
+                )]))),
             (r"cat /proc/uptime", self._uptime),
             (r"systemctl show (\S+) --property=ActiveState,SubState", self._unit_state),
-            (r"systemd-run --quiet --unit=(\S+) .* dist-upgrade", self._systemd_run),
+            (r"systemd-run --quiet --unit=(\S+) .*(?:dist-| )upgrade", self._systemd_run),
             (r"systemctl (stop|reset-failed) (\S+)", self._clear_unit),
             (r"journalctl --unit=(\S+) --lines=20 --output=cat --no-pager",
              lambda m: _ok("\n".join(self.journal[-20:]))),
@@ -191,6 +224,49 @@ class FakeServer:
             for name, current, new in self.upgradable
         ]
         return _ok("\n".join(lines))
+
+    def _dnf_check(self, m):
+        lines = ["Upgrades"] + [
+            f"{name}.x86_64      {new}      updates" for name, _current, new in self.upgradable
+        ]
+        return _result(100, "\n".join(lines)) if self.upgradable else _ok()
+
+    def _dnf_reboot_hint(self, m):
+        if not self.reboot_required_file:
+            return _ok("No core libraries or services have been updated since boot-up.\n")
+        lines = ["Core libraries or services have been updated since boot-up:"]
+        lines += [f"  * {name}" for name in self.reboot_required_pkgs]
+        return _result(1, "\n".join([*lines, "", "Reboot is required to fully utilize these updates."]))
+
+    def _apk_simulate(self, m):
+        count = len(self.upgradable)
+        lines = [
+            f"({i}/{count}) Upgrading {name} ({current} -> {new})"
+            for i, (name, current, new) in enumerate(self.upgradable, 1)
+        ]
+        return _ok("\n".join([*lines, "OK: 12 MiB in 20 packages"]))
+
+    def _detached_start(self, m):
+        assert self.unit != "running", "Already running"
+        self.unit = "running"
+        self.journal = []
+        return _ok()
+
+    def _detached_state(self, m):
+        state = self._unit_state(re.match("(x)", "x")).stdout
+        return _ok({
+            "inactive": "none", "active-running": "running", "active-exited": "0", "failed": "4",
+        }[next(k for k in (
+            "active-running" if "SubState=running" in state else "",
+            "active-exited" if "SubState=exited" in state else "",
+            "failed" if "ActiveState=failed" in state else "",
+            "inactive",
+        ) if k)])
+
+    def _detached_clear(self, m):
+        assert self.unit in ("done", "failed")
+        self.unit = None
+        return _ok()
 
     def _uptime(self, m):
         uptime = dt_util.utcnow().timestamp() - self.btime
@@ -266,6 +342,7 @@ class FakeServer:
 
     def _systemctl_restart(self, m):
         services = shlex.split(m.group(1))
+        self.needs_restarting = [s for s in self.needs_restarting or [] if s not in services]
         self.needrestart = [s for s in self.needrestart or [] if s not in services]
         return _ok()
 

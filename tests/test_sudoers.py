@@ -14,11 +14,11 @@ from .fake_server import FakeContainer, FakeGuest, FakeServer
 ROOT = Path(__file__).parent.parent
 
 
-def _rules(readme: str) -> list[str]:
-    """Commands allowed by the first sudoers block, unescaped."""
+def _rules(readme: str, manager: str = "apt-get") -> list[str]:
+    """Commands allowed by the sudoers block for a package manager, unescaped."""
     text = (ROOT / readme).read_text(encoding="utf-8")
     blocks = re.findall(r"^```\w*\n(.*?)^```$", text, re.S | re.M)
-    block = next(b for b in blocks if "NOPASSWD:" in b)
+    block = next(b for b in blocks if "NOPASSWD:" in b and f"/{manager} " in b)
     block = re.sub(r"^\s*#.*\n", "", block, flags=re.M).replace("\\\n", " ")
     commands = []
     for line in block.splitlines():
@@ -88,5 +88,54 @@ async def test_rule_covers_all_commands(hass, servers, readme, freezer) -> None:
         assert not _allowed(command, rules), command
 
 
-def test_same_rule_in_both_languages() -> None:
-    assert _rules("README.md") == _rules("README.de.md")
+@pytest.mark.parametrize("manager", ["dnf", "apk"])
+async def test_rules_for_other_package_managers(hass, servers, manager) -> None:
+    commands = set()
+    for systemd in (True, False) if manager == "dnf" else (True,):
+        fake = FakeServer(manager=manager)
+        fake.os_release = {"dnf": "ID=fedora\n", "apk": "ID=alpine\n"}[manager]
+        fake.systemd = systemd
+        fake.needs_restarting = ["sshd.service"]
+        await setup_server(hass, servers, host=f"srv{systemd}", fake=fake)
+        coordinator = hass.data["server_updater"][next(
+            e.entry_id
+            for e in hass.config_entries.async_entries("server_updater")
+            if e.title == f"srv{systemd}"
+        )]["apt"]
+        async with coordinator.build_connection() as conn:
+            await conn.async_test_connection()
+            await conn.async_check_updates()
+        async with coordinator.build_connection() as conn:
+            conn._refresh_apt_cache = False
+            await conn.async_check_updates()
+        fake.upgrade_error = "broken"
+        with pytest.raises(Exception, match="broken"):
+            await coordinator.async_apply_updates(reboot=False)
+        fake.upgrade_error = None
+        await coordinator.async_apply_updates(reboot=False)
+        if manager == "dnf":
+            await coordinator.async_restart_services()
+        await coordinator.async_reboot()
+        commands |= {c for c in fake.sudo_commands if not c.startswith("docker")}
+    if manager == "apk":
+        # Runs inside the detached script.
+        assert fake.commands_matching("sudo -n -- apk upgrade|sudo .*apk upgrade")
+        commands.add("apk upgrade")
+
+    rules = _rules("README.md", manager)
+    assert [c for c in commands if not _allowed(c, rules)] == []
+    assert [r for r in rules if not any(_allowed(c, [r]) for c in commands)] == []
+    for command in (
+        "dnf -y install x",
+        "dnf -y --refresh upgrade --setopt=pluginpath=/tmp/x",
+        "apk add x",
+        "apk upgrade --repository http://example.com",
+        "systemd-run /bin/sh",
+        "sh",
+    ):
+        assert not _allowed(command, rules), command
+
+
+@pytest.mark.parametrize("manager", ["apt-get", "dnf", "apk"])
+def test_same_rule_in_both_languages(manager) -> None:
+    assert _rules("README.md", manager) == _rules("README.de.md", manager)

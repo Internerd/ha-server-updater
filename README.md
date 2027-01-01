@@ -8,8 +8,9 @@
 **English** | [Deutsch](README.de.md)
 
 A Home Assistant custom integration that checks Linux servers (Debian, Ubuntu,
-Proxmox VE) for available package updates over SSH, and can start updates and
-reboots directly from Home Assistant. The same goes for Windows updates
+Proxmox VE, Fedora, RHEL, Rocky Linux, AlmaLinux, Alpine Linux) for available
+package updates over SSH, and can start updates and reboots directly from Home
+Assistant. The same goes for Windows updates
 on [Windows Server](#windows-server) over WinRM and firmware updates on
 [OPNsense](#opnsense) firewalls through their API.
 
@@ -27,6 +28,7 @@ English. Log messages are always in English.
 - [Reboot monitoring, events & notifications](#reboot-monitoring-events--notifications)
 - [Restarting services (needrestart)](#restarting-services-needrestart)
 - [Proxmox VE: autostart guests](#proxmox-ve-autostart-guests)
+- [Fedora, RHEL and Alpine](#fedora-rhel-and-alpine)
 - [Maintenance action for automations](#maintenance-action-for-automations)
 - [Docker container updates](#docker-container-updates)
 - [Windows Server](#windows-server)
@@ -49,13 +51,13 @@ English. Log messages are always in English.
 |---|---|---|
 | `update.<server>_system_packages` | update | The server's pending package updates. Shown under **Settings → Updates** next to Core, add-ons and HACS (see below) |
 | `binary_sensor.<server>_reboot_required` | binary_sensor | On when the server needs a reboot (`/var/run/reboot-required`, or a newer kernel installed than the one running). Attributes: `reboot_required_packages`, `running_kernel`, `newest_kernel` |
-| `button.<server>_update` | button | Runs `apt-get update && apt-get dist-upgrade` on the server |
+| `button.<server>_update` | button | Installs all package updates on the server (`apt-get update && apt-get dist-upgrade`, `dnf upgrade` or `apk upgrade`) |
 | `button.<server>_update_and_reboot` | button | As above, then reboots the server |
 | `button.<server>_reboot` | button | Reboots the server **without** installing updates first |
 | `binary_sensor.<server>_reachable` | binary_sensor | Whether the last check reached the server over SSH. Stays available when the server is down (then "off"). Attribute: `rebooting` |
 | `sensor.<server>_last_boot` | sensor | Time of the last boot (calculated from the uptime, also in LXC containers) |
-| `sensor.<server>_services_to_restart` | sensor | Only with `needrestart`: number of services using outdated libraries. Attributes: `services`, `excluded_services` |
-| `button.<server>_restart_services` | button | Only with `needrestart`: restarts those services (see below) |
+| `sensor.<server>_services_to_restart` | sensor | Only with `needrestart` or `dnf needs-restarting`: number of services using outdated libraries. Attributes: `services`, `excluded_services` |
+| `button.<server>_restart_services` | button | Only with `needrestart` or `dnf needs-restarting`: restarts those services (see below) |
 | `binary_sensor.<server>_autostart_guests_stopped` | binary_sensor | Proxmox VE only: on while guests with "Start at boot" are not running. Attribute: `guests` |
 | `button.<server>_rescan_containers` | button | Scans the server for Docker containers again (see below) |
 | `button.<server>_prune_unused_images` | button | Removes unused (dangling) Docker images (`docker image prune -f`) |
@@ -84,8 +86,8 @@ icon).
   `Proxmox VE 9.0.11`; "Skip" then applies until the next version comes out.
   The entity is "on" exactly while updates are pending.
 - **Release notes**: a table of all packages with their installed and new
-  version (from `apt list --upgradable`).
-- **Install**: runs `apt-get update && apt-get dist-upgrade` (without a reboot,
+  version.
+- **Install**: installs all package updates (without a reboot,
   progress is shown). To update and then reboot, use the `Update and reboot`
   button. If some packages fail to download (e.g. `404 Not Found` because the
   mirror is being synchronized), the package lists are refreshed after 30 s,
@@ -185,7 +187,8 @@ apt install needrestart
 ```
 
 The integration then finds the affected services at every check with
-`needrestart -b`. The `Services to restart` sensor and the `Restart services`
+`needrestart -b`. (For Fedora, RHEL and Alpine, see
+[below](#fedora-rhel-and-alpine).) The `Services to restart` sensor and the `Restart services`
 button appear by themselves at the next check after installing it (no reload
 needed).
 
@@ -221,6 +224,32 @@ a start delay have up to 15 minutes.
 
 This needs `pvesh` with root rights (see
 [Sudo configuration](#sudo-configuration)).
+
+## Fedora, RHEL and Alpine
+
+Everything works as on Debian, with these differences:
+
+| | Fedora, RHEL, Rocky Linux, AlmaLinux | Alpine Linux |
+|---|---|---|
+| Find updates | `dnf check-update` | `apk update`, `apk upgrade --simulate` |
+| Install updates | `dnf upgrade` | `apk upgrade` |
+| Reboot required | newer kernel in `/boot`, or `dnf needs-restarting` | newer kernel in `/lib/modules` |
+| Services to restart | `dnf needs-restarting` | not available |
+
+- **Fedora, RHEL and its rebuilds** need the `needs-restarting` plugin to tell
+  which services to restart, and whether updates other than the kernel require a
+  reboot. If it's missing:
+  - Fedora: `dnf install dnf5-plugins`
+  - RHEL, Rocky Linux, AlmaLinux: `dnf install dnf-plugins-core`. That version
+    never finds any services on Btrfs, ZFS and container overlays, e.g. in an LXC
+    container on ZFS; detecting required reboots works there, too
+- **Alpine**: log in as `root`, or install `sudo` (`doas` isn't supported). In
+  diskless mode, updates are lost at the next reboot unless you save them
+  yourself (`lbu commit`).
+- Only updates within the installed release are offered, not upgrades to the next
+  one (e.g. Fedora 44 to 45, or Alpine 3.24 to 3.25).
+- Image-based systems such as Fedora CoreOS, Silverblue or bootc aren't supported.
+- The sudoers rules are different, see [Sudo configuration](#sudo-configuration).
 
 ## Maintenance action for automations
 
@@ -579,9 +608,9 @@ If the key changed for a legitimate reason (reinstallation, or the new IP points
 another server), reauthentication and "Reconfigure" ask in the same way.
 
 In the options of each config entry you can change the polling interval
-(default: 6 hours) and whether `apt-get update` runs before each check.
-While Home Assistant starts, the first check skips `apt-get update` and the
-Docker scan, so that the start isn't held up. The Docker scan then runs in the
+(default: 6 hours) and whether the package lists are refreshed before each
+check (e.g. `apt-get update`). While Home Assistant starts, the first check skips
+that and the Docker scan, so that the start isn't held up. The Docker scan then runs in the
 background, and a full check follows once Home Assistant has started.
 
 ## Sudo configuration
@@ -596,7 +625,9 @@ The password is passed with `sudo -S` for every privileged command.
 Leave the sudo password field empty and instead allow exactly the commands the
 integration runs. Enter this with `visudo -f /etc/sudoers.d/ha-server-updater`,
 and replace `ha_updater` in the last line with the username configured in Home
-Assistant:
+Assistant.
+
+For **Debian, Ubuntu and Proxmox VE**:
 
 ```
 # Updates and reboot
@@ -615,6 +646,38 @@ Cmnd_Alias HA_SERVICES = /usr/sbin/needrestart -b, /usr/bin/systemctl restart *
 Cmnd_Alias HA_PROXMOX = /usr/bin/pvesh get *
 
 ha_updater ALL=(root) NOPASSWD: HA_UPDATE, HA_SERVICES, HA_PROXMOX
+```
+
+For **Fedora, RHEL, Rocky Linux and AlmaLinux**:
+
+```
+# Updates and reboot
+Cmnd_Alias HA_UPDATE = /usr/bin/dnf --version, \
+    /usr/bin/dnf -q check-update, \
+    /usr/bin/dnf -q --refresh check-update, \
+    /usr/bin/dnf -q needs-restarting -r, \
+    /usr/bin/systemd-run --quiet --unit\=server-updater-upgrade.service --property\=RemainAfterExit\=yes --property\=KillMode\=process --setenv\=LC_ALL\=C.UTF-8 /usr/bin/dnf -y --refresh upgrade, \
+    /usr/bin/systemctl stop server-updater-upgrade.service, \
+    /usr/bin/systemctl reset-failed server-updater-upgrade.service, \
+    /usr/bin/journalctl --unit\=server-updater-upgrade.service --lines\=20 --output\=cat --no-pager, \
+    /usr/bin/dnf -y --refresh upgrade, \
+    /usr/sbin/reboot ""
+# Services using outdated libraries
+Cmnd_Alias HA_SERVICES = /usr/bin/dnf -q needs-restarting -s, /usr/bin/systemctl restart *
+
+ha_updater ALL=(root) NOPASSWD: HA_UPDATE, HA_SERVICES
+```
+
+For **Alpine Linux** (`visudo` comes with the `sudo` package):
+
+```
+# Updates and reboot
+Cmnd_Alias HA_UPDATE = /sbin/apk --version, \
+    /sbin/apk update -q, \
+    /sbin/apk upgrade, \
+    /sbin/reboot ""
+
+ha_updater ALL=(root) NOPASSWD: HA_UPDATE
 ```
 
 Lines you don't need can stay, or be removed together with their name in the
@@ -637,11 +700,15 @@ Both amount to full root access.
 
 ## Requirements on the target server
 
-- Debian, Ubuntu or Proxmox VE (apt-based); see also
-  [Windows Server](#windows-server) and [OPNsense](#opnsense). Derivatives
-  with `apt-get`, such as Raspberry Pi OS, work too. Adding a server without
-  `apt-get` is refused; if a server loses it later (e.g. reinstalled with
-  another distribution), its checks fail and a notice appears under
+- One of these systems; see also [Windows Server](#windows-server) and
+  [OPNsense](#opnsense):
+  - Debian, Ubuntu, Proxmox VE, and derivatives with `apt-get` such as Raspberry
+    Pi OS
+  - Fedora, RHEL 8 or later, and derivatives with `dnf` such as Rocky Linux and
+    AlmaLinux
+  - Alpine Linux
+- Adding any other server is refused, e.g. Arch Linux or openSUSE. If a server is
+  reinstalled with such a system later, its checks fail and a notice appears under
   Settings > Repairs.
 - A reachable SSH server
 - `sudo` installed, if `use_sudo` is enabled
@@ -666,9 +733,8 @@ Both amount to full root access.
 
 For each check or update, the integration briefly connects to the target server
 over SSH ([asyncssh](https://asyncssh.readthedocs.io/)); it doesn't keep a
-permanent connection. Since Debian, Ubuntu and Proxmox VE are all based on
-`apt`, the same commands are used for all three (`apt list --upgradable`,
-`apt-get dist-upgrade`, `/var/run/reboot-required`).
+permanent connection. It detects the server's package manager at every
+connection and uses the matching commands.
 
 On the server, updates run as a systemd unit of their own,
 `server-updater-upgrade.service`, and therefore independently of the SSH
@@ -676,14 +742,19 @@ connection. If that breaks or Home Assistant restarts, the update still runs to
 completion; the integration reconnects and reports the result. For "Update and
 reboot", the reboot is made up for as well, provided the update was started no
 more than two hours ago. An interrupted maintenance action, however, is not
-continued. Without systemd or the required sudo permission, the update runs in
-the SSH session, as it did up to 0.10.
+continued. Without the required sudo permission, or if systemd isn't running
+(users other than root also need D-Bus, which only very minimal systems lack), the
+update runs in the SSH session, as it did up to 0.10. Alpine has no systemd; there
+the update runs as a background process, with its output in
+`~/.server-updater-upgrade` of the login user.
 
 ## Troubleshooting
 
 **The "Services to restart" sensor / "Restart services" button is missing**
 - They only appear once `/usr/sbin/needrestart` exists on the server: run
-  `apt install needrestart`; they then appear at the next check
+  `apt install needrestart`; they then appear at the next check. For Fedora and
+  RHEL, see [Fedora, RHEL and Alpine](#fedora-rhel-and-alpine); they don't exist
+  on Alpine
 
 **"Autostart guests stopped" is `unknown`**
 - `pvesh` couldn't be read, usually because the sudo permission for
@@ -705,7 +776,8 @@ the SSH session, as it did up to 0.10.
   `async_test_connection` fails
 
 **`apt-get update` fails / the package list seems outdated**
-- This is only logged as a warning, and the check continues with the existing
+- On Fedora and RHEL (`dnf`), the check fails instead; the message names the cause
+- Otherwise, this is only logged as a warning, and the check continues with the existing
   package list. The cause is usually missing root rights (see Sudo configuration)
   or no internet access on the target server
 - You can turn it off in the options of the config entry ("Refresh package list
@@ -713,8 +785,8 @@ the SSH session, as it did up to 0.10.
 
 **"The upgrade was interrupted"**
 - The server was restarted, or the update was ended there, before it was
-  finished. Run `sudo dpkg --configure -a` on the server, then start the update
-  again
+  finished. Run the command from the message on the server (`sudo dpkg
+  --configure -a` on Debian), then start the update again
 - `journalctl --unit=server-updater-upgrade.service` shows the output of the last
   update
 
@@ -801,8 +873,8 @@ fixes.
 
 This project is licensed under the [MIT license](LICENSE). It was developed with
 the help of an AI assistant (Claude Code), is an independent community project
-not affiliated with Home Assistant, Debian, Ubuntu, Proxmox, OPNsense or
-Microsoft, and accepts no liability for actions on your servers. Details, the
+not affiliated with Home Assistant, any of the supported distributions, OPNsense
+or Microsoft, and accepts no liability for actions on your servers. Details, the
 licenses of the dependencies (including
 [asyncssh](https://github.com/ronf/asyncssh) and
 [pypsrp](https://github.com/jborean93/pypsrp)) and the full disclaimer are in [NOTICE.md](NOTICE.md).

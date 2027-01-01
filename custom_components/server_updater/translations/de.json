@@ -4,14 +4,14 @@
       "user": {
         "title": "Was soll hinzugefügt werden?",
         "menu_options": {
-          "linux": "Linux-Server (Debian, Ubuntu, Proxmox VE)",
+          "linux": "Linux-Server (Debian, Ubuntu, Proxmox VE, Fedora, RHEL, Alpine)",
           "windows": "Windows Server",
           "opnsense": "OPNsense-Firewall"
         }
       },
       "linux": {
         "title": "Server hinzufügen",
-        "description": "Verbindungsdaten für den Linux-Server (Debian, Ubuntu oder Proxmox VE). Entweder Passwort oder privater Schlüssel angeben (oder beides, dann wird der Schlüssel bevorzugt).\n\n**Privaten SSH-Schlüssel einfügen**: Auf dem Rechner, der den Schlüssel besitzt, den Inhalt der privaten Schlüsseldatei ausgeben (z. B. `cat ~/.ssh/id_ed25519` oder `cat ~/.ssh/id_rsa`) und **den kompletten Text** in das Feld „Privater Schlüssel“ einfügen — inklusive der ersten Zeile `-----BEGIN ... PRIVATE KEY-----` und der letzten Zeile `-----END ... PRIVATE KEY-----`. Nicht die Datei mit der Endung `.pub` verwenden, das ist der öffentliche Schlüssel. Ist der Schlüssel mit einer Passphrase geschützt, diese im Feld „Passphrase“ eintragen, sonst leer lassen. Der öffentliche Gegenpart muss bereits in `~/.ssh/authorized_keys` des Zielservers für den angegebenen Benutzer hinterlegt sein.",
+        "description": "Verbindungsdaten für den Linux-Server (Debian, Ubuntu, Proxmox VE, Fedora, RHEL und dessen Ableger oder Alpine). Entweder Passwort oder privater Schlüssel angeben (oder beides, dann wird der Schlüssel bevorzugt).\n\n**Privaten SSH-Schlüssel einfügen**: Auf dem Rechner, der den Schlüssel besitzt, den Inhalt der privaten Schlüsseldatei ausgeben (z. B. `cat ~/.ssh/id_ed25519` oder `cat ~/.ssh/id_rsa`) und **den kompletten Text** in das Feld „Privater Schlüssel“ einfügen — inklusive der ersten Zeile `-----BEGIN ... PRIVATE KEY-----` und der letzten Zeile `-----END ... PRIVATE KEY-----`. Nicht die Datei mit der Endung `.pub` verwenden, das ist der öffentliche Schlüssel. Ist der Schlüssel mit einer Passphrase geschützt, diese im Feld „Passphrase“ eintragen, sonst leer lassen. Der öffentliche Gegenpart muss bereits in `~/.ssh/authorized_keys` des Zielservers für den angegebenen Benutzer hinterlegt sein.",
         "data": {
           "name": "Name",
           "host": "Host / IP-Adresse",
@@ -178,7 +178,7 @@
         "title": "Server Updater Optionen",
         "data": {
           "scan_interval_minutes": "Abfrageintervall (Minuten)",
-          "refresh_apt_cache": "Paketliste vor jeder Prüfung aktualisieren (apt-get update)",
+          "refresh_apt_cache": "Paketliste vor jeder Prüfung aktualisieren",
           "notify_on_failure": "Bei Fehlern eine Benachrichtigung in Home Assistant anzeigen"
         }
       }
@@ -262,7 +262,7 @@
     },
     "unsupported_system": {
       "title": "{name}: System nicht unterstützt",
-      "description": "Auf **{name}** läuft jetzt {system}, ohne `apt-get`, daher lassen sich die Updates nicht prüfen. Server Updater unterstützt apt-basierte Systeme: Debian, Ubuntu, Proxmox VE und Ableger wie Raspberry Pi OS.\n\nWurde der Server mit einem anderen System neu installiert, diesen Eintrag entfernen. Der Hinweis verschwindet von selbst, sobald eine Prüfung wieder gelingt."
+      "description": "Auf **{name}** läuft jetzt {system}, dessen Updates Server Updater nicht prüfen kann. Unterstützt werden Systeme mit apt (Debian, Ubuntu, Proxmox VE), dnf (Fedora, RHEL, Rocky Linux, AlmaLinux) oder apk (Alpine Linux).\n\nWurde der Server mit einem anderen System neu installiert, diesen Eintrag entfernen. Der Hinweis verschwindet von selbst, sobald eine Prüfung wieder gelingt."
     }
   },
   "services": {
@@ -284,7 +284,7 @@
         },
         "restart_services": {
           "name": "Dienste neu starten",
-          "description": "Dienste mit veralteten Bibliotheken (needrestart) neu starten, falls kein Neustart des Servers folgt."
+          "description": "Dienste mit veralteten Bibliotheken neu starten, falls kein Neustart des Servers folgt."
         },
         "prune_images": {
           "name": "Images aufräumen",
@@ -337,16 +337,19 @@
       "message": "„{command}“ fehlgeschlagen: {error}"
     },
     "sudo_check_failed": {
-      "message": "Sudo-Prüfung fehlgeschlagen. Bitte das Sudo-Passwort oder die NOPASSWD-Regel für apt-get prüfen (siehe README)."
+      "message": "Sudo-Prüfung fehlgeschlagen. Bitte das Sudo-Passwort oder die NOPASSWD-Regel prüfen (siehe README)."
     },
     "package_download_failed": {
-      "message": "Paketquelle liefert einzelne Pakete nicht aus (vermutlich wird der Mirror gerade synchronisiert), auch nach erneutem apt-get update. Es wurde nichts installiert, bitte später erneut versuchen. Details: {error}"
+      "message": "Paketquelle liefert einzelne Pakete nicht aus (vermutlich wird der Mirror gerade synchronisiert), auch nach erneutem Laden der Paketlisten. Es wurde nichts installiert, bitte später erneut versuchen. Details: {error}"
     },
     "upgrade_already_running": {
       "message": "Auf {host} läuft bereits ein Upgrade, das nicht von hier gestartet wurde. Bitte später erneut versuchen."
     },
+    "upgrade_running": {
+      "message": "Auf {host} läuft gerade ein Upgrade; geprüft werden kann erst wieder, wenn es fertig ist."
+    },
     "upgrade_interrupted": {
-      "message": "Das Upgrade auf {host} wurde unterbrochen, bevor es fertig war, z. B. durch einen Neustart des Servers. Bitte auf dem Server `sudo dpkg --configure -a` ausführen und das Update danach erneut starten."
+      "message": "Das Upgrade auf {host} wurde unterbrochen, bevor es fertig war, z. B. durch einen Neustart des Servers. Bitte auf dem Server `sudo {command}` ausführen und das Update danach erneut starten."
     },
     "upgrade_connection_lost": {
       "message": "Die Verbindung zu {host} ist während des Upgrades abgebrochen. Es läuft dort weiter, das Ergebnis folgt, sobald der Server wieder erreichbar ist."
@@ -514,7 +517,7 @@
       "message": "Die Installation der Updates auf {host} wurde unterbrochen, z. B. durch einen Neustart des Servers. Bitte das Update erneut starten."
     },
     "unsupported_system": {
-      "message": "Auf {host} läuft {system}, ohne apt-get. Server Updater unterstützt apt-basierte Systeme: Debian, Ubuntu, Proxmox VE und Ableger wie Raspberry Pi OS."
+      "message": "Auf {host} läuft {system}, dessen Updates Server Updater nicht installieren kann. Unterstützt werden Systeme mit apt (Debian, Ubuntu, Proxmox VE), dnf (Fedora, RHEL, Rocky Linux, AlmaLinux) oder apk (Alpine Linux)."
     }
   }
 }

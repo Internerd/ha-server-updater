@@ -1,13 +1,12 @@
 """Parsing and command logic of the SSH client, against the simulated server."""
 from __future__ import annotations
 
+from custom_components.server_updater.package_managers import _parse_needrestart, _parse_upgradable
 from custom_components.server_updater.ssh_client import (
     ServerConnection,
     UpdateCheckResult,
     _kernel_flavor,
     _newest_kernel,
-    _parse_needrestart,
-    _parse_upgradable,
 )
 
 from .fake_server import FakeContainer, FakeGuest, FakeServer
