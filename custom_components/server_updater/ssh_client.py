@@ -644,6 +644,9 @@ class ServerConnection:
         so the retry is safe.
         """
         manager = await self._async_get_package_manager()
+        if manager.upgrade_unit is None:
+            # apk locks the package lists, too, so refreshing them would fail.
+            await self._async_ensure_no_upgrade(manager)
         await self._async_refresh_packages(manager.refresh)
 
         error = await self._async_upgrade(manager)
@@ -684,9 +687,7 @@ class ServerConnection:
         Assistant restarts. Where that isn't possible (no running systemd, or
         sudo doesn't allow it), it runs in the SSH session.
         """
-        state = await self._async_upgrade_state(manager)
-        if state == _UNIT_RUNNING:
-            raise ServerCommandError("upgrade_already_running", host=self._host)
+        state = await self._async_ensure_no_upgrade(manager)
         if state in (_UNIT_DONE, _UNIT_FAILED):
             await self._async_clear_upgrade(manager, state)
 
@@ -705,6 +706,13 @@ class ServerConnection:
         if result.exit_status == 0:
             return None
         return str(result.stderr or "").strip() or f"exit {result.exit_status}"
+
+    async def _async_ensure_no_upgrade(self, manager: PackageManager) -> str:
+        """Return the state of the last upgrade; raise if it's still running."""
+        state = await self._async_upgrade_state(manager)
+        if state == _UNIT_RUNNING:
+            raise ServerCommandError("upgrade_already_running", host=self._host)
+        return state
 
     def _set_upgrade_pending(self, pending: bool) -> None:
         if self._on_upgrade_pending:

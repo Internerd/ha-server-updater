@@ -140,7 +140,7 @@ async def test_unsupported_server_raises_a_repair_issue(hass, servers) -> None:
 
     # Reinstalled with an unsupported system: not "up to date".
     debian = fake.os_release
-    fake.apt = False
+    fake.managers = []
     fake.os_release = 'PRETTY_NAME="Arch Linux"\nID=arch\n'
     await coordinator.async_refresh()
     await hass.async_block_till_done()
@@ -149,7 +149,7 @@ async def test_unsupported_server_raises_a_repair_issue(hass, servers) -> None:
     issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
     assert issue.translation_placeholders == {"name": "srv", "system": "Arch Linux"}
 
-    fake.apt = True
+    fake.managers = ["apt-get"]
     fake.os_release = debian
     await coordinator.async_refresh()
     await hass.async_block_till_done()

@@ -223,9 +223,8 @@ class Dnf(PackageManager):
         return str(result.stdout or "").strip() == "yes"
 
     def is_fetch_failure(self, error: str) -> bool:
-        return bool(
-            re.search(r"Error downloading packages|Failed to download|Cannot download", error)
-        )
+        # Not for package lists: then a whole source can't be reached.
+        return "Error downloading packages" in error or "Failed to download packages" in error
 
 
 class Apk(PackageManager):

@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import asyncssh
@@ -33,14 +34,14 @@ PASSWORD = "sudo password with $pecial 'characters'"
 APT = """
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-    openssh-server sudo systemd systemd-sysv needrestart >/dev/null
+    openssh-server sudo systemd systemd-sysv dbus needrestart >/dev/null
 RUN useradd -m -s /bin/bash ha_updater
 CMD ["/sbin/init"]
 """
 # Fedora's sshd and sudo come from the release itself, without updates.
 DNF = """
 RUN dnf -y -q install --disablerepo='*updates*' openssh-server sudo systemd passwd \
-    procps-ng {plugins} >/dev/null
+    procps-ng shadow-utils {plugins} >/dev/null
 RUN systemctl enable sshd && useradd -m -s /bin/bash ha_updater
 CMD ["/sbin/init"]
 """
@@ -87,12 +88,13 @@ class E2E:
         self.pending: list[bool] = []
         self.host_key: str | None = None
         self.port = 0
+        self.started = self.host_uptime = 0.0
 
-    def connect(self, **kwargs) -> ServerConnection:
+    def connect(self, username: str = USER, **kwargs) -> ServerConnection:
         return ServerConnection(
             host="127.0.0.1",
             port=self.port,
-            username=USER,
+            username=username,
             private_key=self.key.export_private_key().decode(),
             host_key=self.host_key,
             on_host_key_learned=lambda key: setattr(self, "host_key", key),
@@ -112,12 +114,16 @@ class E2E:
             else ["--privileged", "--cgroupns=private", "--tmpfs", "/run", "--tmpfs", "/tmp"]
         )
         docker("run", "-d", "--name", NAME, "-p", "127.0.0.1::22", *options, NAME)
+        self.started = time.time()
+        self.host_uptime = float(Path("/proc/uptime").read_text().split()[0])
         self._read_port()
         home = f"/home/{USER}"
         put(f"{home}/.ssh/authorized_keys", self.key.export_public_key().decode())
         sh(f"chown -R {USER} {home}/.ssh; chmod 700 {home}/.ssh")
         put("/etc/sudoers.d/ha-server-updater", sudoers(self.family), "440")
         sh("visudo -c")
+        # Alpine's usual login, without sudo.
+        sh(f"mkdir -p /root/.ssh && cp {home}/.ssh/authorized_keys /root/.ssh/ && chown -R root /root/.ssh")
 
     def _read_port(self) -> None:
         self.port = int(docker("port", NAME, "22").splitlines()[0].rsplit(":", 1)[1])
@@ -183,6 +189,8 @@ class E2E:
             state = await conn._async_upgrade_state(manager)
             print("   state after reconnecting:", state)
             assert state == "running", "The upgrade doesn't run independently"
+            # Home Assistant checks the server before it follows the upgrade.
+            await self.check()
             try:
                 await conn.async_apply_updates()
             except ServerCommandError as err:
@@ -205,6 +213,16 @@ class E2E:
         print("== Nothing to do")
         async with self.connect() as conn:
             await conn.async_apply_updates()
+
+        if self.family == "dnf":
+            # needs-restarting takes the processes of a container for younger than
+            # they are, by the uptime of its host; so wait that long.
+            print("== Updating a library later")
+            await asyncio.sleep(max(0, self.started + self.host_uptime + 15 - time.time()))
+            sh("dnf -y -q reinstall glibc")
+            print(sh("dnf -q needs-restarting -s; echo rc=$?; dnf -q needs-restarting -r; echo rc=$?"))
+            after = await self.check()
+            assert "sshd.service" in after.services_to_restart
 
         print("== Restarting services")
         safe, excluded = ssh_client.split_restartable_services(after.services_to_restart or [])
@@ -236,10 +254,17 @@ class E2E:
                     await getattr(conn, action)()
             except ServerUpdaterError as err:
                 print("  ", err.translation_key, err.translation_placeholders)
+                assert err.translation_key == "command_failed"
             else:
                 raise AssertionError(f"{action} didn't fail")
         sh(repaired)
         async with self.connect() as conn:
+            await conn.async_apply_updates()
+
+        print("== As root, without sudo")
+        async with self.connect("root", use_sudo=False) as conn:
+            await conn.async_test_connection()
+            assert (await conn.async_check_updates()).update_count == 0
             await conn.async_apply_updates()
 
         print("== Sudo with a password")
