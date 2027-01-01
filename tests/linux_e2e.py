@@ -93,7 +93,7 @@ class E2E:
         self.pending: list[bool] = []
         self.host_key: str | None = None
         self.port = 0
-        self.started = 0.0
+        self.host_uptime = 0.0
 
     def connect(self, username: str = USER, **kwargs) -> ServerConnection:
         return ServerConnection(
@@ -119,7 +119,7 @@ class E2E:
             else ["--privileged", "--cgroupns=private", "--tmpfs", "/run", "--tmpfs", "/tmp"]
         )
         docker("run", "-d", "--name", NAME, "-p", "127.0.0.1::22", *options, NAME)
-        self.started = time.time()
+        self.host_uptime = float(Path("/proc/uptime").read_text().split()[0])
         self._read_port()
         home = f"/home/{USER}"
         put(f"{home}/.ssh/authorized_keys", self.key.export_public_key().decode())
@@ -128,6 +128,30 @@ class E2E:
         sh("visudo -c")
         # Alpine's usual login, without sudo.
         sh(f"mkdir -p /root/.ssh && cp {home}/.ssh/authorized_keys /root/.ssh/ && chown -R root /root/.ssh")
+
+    def install_library_later(self) -> None:
+        """Reinstall glibc in a way that needs-restarting notices.
+
+        It takes the processes of a container for younger than they are, by the
+        uptime of the host. So the time of the installation has to be shifted, too.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory, "time.c")
+            source.write_text(
+                "long time(long *t) {\n"
+                "  long r;\n"
+                '  __asm__ volatile("syscall" : "=a"(r) : "0"(201L), "D"(0L) : "rcx", "r11", "memory");\n'
+                f"  r += {int(self.host_uptime) + 1};\n"
+                "  if (t) *t = r;\n"
+                "  return r;\n}\n"
+            )
+            library = Path(directory, "time.so")
+            subprocess.run(
+                ["gcc", "-shared", "-fPIC", "-nostdlib", "-ffreestanding", "-o", library, source],
+                check=True,
+            )
+            docker("cp", str(library), f"{NAME}:/usr/lib64/time.so")
+        sh("LD_PRELOAD=/usr/lib64/time.so dnf -y -q reinstall glibc")
 
     def _read_port(self) -> None:
         self.port = int(docker("port", NAME, "22").splitlines()[0].rsplit(":", 1)[1])
@@ -224,13 +248,7 @@ class E2E:
             await conn.async_apply_updates()
 
         if self.family == "dnf":
-            # In a container, DNF 4's needs-restarting takes processes for younger
-            # than they are, by the uptime of the host; so wait until the services
-            # that the upgrade just restarted count as started in the past.
-            print("== Updating a library later")
-            uptime = float(Path("/proc/uptime").read_text().split()[0])
-            await asyncio.sleep(max(0, self.started + uptime + 10 - time.time()))
-            sh("dnf -y -q reinstall glibc")
+            self.install_library_later()
             print(sh("dnf -q needs-restarting -s; echo rc=$?; dnf -q needs-restarting -r; echo rc=$?"))
             after = await self.check()
             assert "sshd.service" in after.services_to_restart
