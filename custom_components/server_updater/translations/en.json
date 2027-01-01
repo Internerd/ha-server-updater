@@ -4,14 +4,14 @@
       "user": {
         "title": "What do you want to add?",
         "menu_options": {
-          "linux": "Linux server (Debian, Ubuntu, Proxmox VE)",
+          "linux": "Linux server (Debian, Ubuntu, Proxmox VE, Fedora, RHEL, Alpine)",
           "windows": "Windows Server",
           "opnsense": "OPNsense firewall"
         }
       },
       "linux": {
         "title": "Add server",
-        "description": "Connection details for the Linux server (Debian, Ubuntu or Proxmox VE). Provide either a password or a private key (or both, in which case the key is preferred).\n\n**Pasting a private SSH key**: On the machine that holds the key, print the private key file's contents (e.g. `cat ~/.ssh/id_ed25519` or `cat ~/.ssh/id_rsa`) and paste the **entire text** into the \"Private key\" field — including the first line `-----BEGIN ... PRIVATE KEY-----` and the last line `-----END ... PRIVATE KEY-----`. Do not use the `.pub` file, that is the public key. If the key is protected by a passphrase, enter it in the \"Passphrase\" field, otherwise leave it empty. The matching public key must already be present in the target server's `~/.ssh/authorized_keys` for the given user.",
+        "description": "Connection details for the Linux server (Debian, Ubuntu, Proxmox VE, Fedora, RHEL and its rebuilds, or Alpine). Provide either a password or a private key (or both, in which case the key is preferred).\n\n**Pasting a private SSH key**: On the machine that holds the key, print the private key file's contents (e.g. `cat ~/.ssh/id_ed25519` or `cat ~/.ssh/id_rsa`) and paste the **entire text** into the \"Private key\" field — including the first line `-----BEGIN ... PRIVATE KEY-----` and the last line `-----END ... PRIVATE KEY-----`. Do not use the `.pub` file, that is the public key. If the key is protected by a passphrase, enter it in the \"Passphrase\" field, otherwise leave it empty. The matching public key must already be present in the target server's `~/.ssh/authorized_keys` for the given user.",
         "data": {
           "name": "Name",
           "host": "Host / IP address",
@@ -178,7 +178,7 @@
         "title": "Server Updater options",
         "data": {
           "scan_interval_minutes": "Polling interval (minutes)",
-          "refresh_apt_cache": "Refresh package list before each check (apt-get update)",
+          "refresh_apt_cache": "Refresh package list before each check",
           "notify_on_failure": "Show a Home Assistant notification on failures"
         }
       }
@@ -262,7 +262,7 @@
     },
     "unsupported_system": {
       "title": "{name}: system not supported",
-      "description": "**{name}** now runs {system}, which has no `apt-get`, so its updates can’t be checked. Server Updater supports apt-based systems: Debian, Ubuntu, Proxmox VE and derivatives such as Raspberry Pi OS.\n\nIf the server was reinstalled with another system, remove this entry. The notice disappears by itself once a check succeeds again."
+      "description": "**{name}** now runs {system}, whose updates Server Updater can’t check. It supports systems with apt (Debian, Ubuntu, Proxmox VE), dnf (Fedora, RHEL, Rocky Linux, AlmaLinux) or apk (Alpine Linux).\n\nIf the server was reinstalled with another system, remove this entry. The notice disappears by itself once a check succeeds again."
     }
   },
   "services": {
@@ -284,7 +284,7 @@
         },
         "restart_services": {
           "name": "Restart services",
-          "description": "Restart services using outdated libraries (needrestart) if no reboot follows."
+          "description": "Restart services using outdated libraries if no reboot follows."
         },
         "prune_images": {
           "name": "Prune images",
@@ -337,16 +337,16 @@
       "message": "“{command}” failed: {error}"
     },
     "sudo_check_failed": {
-      "message": "The sudo check failed. Please check the sudo password or the NOPASSWD rule for apt-get (see README)."
+      "message": "The sudo check failed. Please check the sudo password or the NOPASSWD rule (see README)."
     },
     "package_download_failed": {
-      "message": "The package source doesn't serve some packages (the mirror is probably being synchronized), even after another apt-get update. Nothing was installed, please try again later. Details: {error}"
+      "message": "The package source doesn't serve some packages (the mirror is probably being synchronized), even after refreshing the package lists again. Nothing was installed, please try again later. Details: {error}"
     },
     "upgrade_already_running": {
       "message": "An upgrade that wasn't started from here is already running on {host}. Please try again later."
     },
     "upgrade_interrupted": {
-      "message": "The upgrade of {host} was interrupted before it finished, e.g. by a restart of the server. Please run `sudo dpkg --configure -a` on the server and then start the update again."
+      "message": "The upgrade of {host} was interrupted before it finished, e.g. by a restart of the server. Please run `sudo {command}` on the server and then start the update again."
     },
     "upgrade_connection_lost": {
       "message": "The connection to {host} was lost during the upgrade. It continues there, and its result follows as soon as the server can be reached again."
@@ -514,7 +514,7 @@
       "message": "Installing the updates on {host} was interrupted, e.g. by a restart of the server. Please start the update again."
     },
     "unsupported_system": {
-      "message": "{host} runs {system}, which has no apt-get. Server Updater supports apt-based systems: Debian, Ubuntu, Proxmox VE and derivatives such as Raspberry Pi OS."
+      "message": "{host} runs {system}, whose updates Server Updater can’t install. It supports systems with apt (Debian, Ubuntu, Proxmox VE), dnf (Fedora, RHEL, Rocky Linux, AlmaLinux) or apk (Alpine Linux)."
     }
   }
 }

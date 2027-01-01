@@ -67,7 +67,7 @@ def patch_ssh(servers, registry):
     async def _close(self):
         self._conn = None
 
-    async def _run(self, command, use_sudo=False, timeout=None, env=None):
+    async def _run(self, command, use_sudo=False, timeout=None, env=None, stdin=None):
         server = servers[self._host]
 
         def _breaks(patterns):
@@ -78,7 +78,7 @@ def patch_ssh(servers, registry):
 
         if not server.reachable or _breaks(server.breaks_before):
             raise ServerCommandError("command_failed", command=command, error="Connection lost")
-        result = server.run(command, use_sudo=use_sudo, env=env)
+        result = server.run(command, use_sudo=use_sudo, env=env, **({"stdin": stdin} if stdin else {}))
         if _breaks(server.breaks_after):
             raise ServerCommandError("command_failed", command=command, error="Connection lost")
         return result

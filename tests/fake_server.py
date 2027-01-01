@@ -145,8 +145,7 @@ class FakeServer:
     def _handlers(self):
         return [
             (r"apt-get --version", lambda m: _ok("apt 3.0.3 (amd64)")),
-            (r"command -v apt-get >/dev/null && echo yes \|\| echo no",
-             lambda m: _ok("yes" if self.apt else "no")),
+            (r"command -v apt-get; .*", lambda m: _ok("/usr/bin/apt-get" if self.apt else "")),
             (r"cat /etc/os-release", lambda m: _ok(self.os_release)),
             (r"pveversion 2>/dev/null \|\| true", lambda m: _ok(self.pve_version if self.proxmox else "")),
             (r"cat /etc/debian_version 2>/dev/null \|\| true", lambda m: _ok(self.debian_version)),

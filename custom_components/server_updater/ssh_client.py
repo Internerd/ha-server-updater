@@ -1,7 +1,6 @@
 """SSH client wrapper handling update checks and updates on Linux servers.
 
-Targets Debian, Ubuntu and Proxmox VE, which are all apt-based, so a single
-set of commands works across all three.
+What depends on the distribution's package manager is in package_managers.py.
 """
 from __future__ import annotations
 
@@ -16,7 +15,6 @@ from pathlib import Path
 
 import asyncssh
 
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -27,8 +25,7 @@ from .const import (
     COMPOSE_WORKING_DIR_LABEL,
     CONNECT_TIMEOUT,
     CONTAINER_RESTART_TIMEOUT,
-    DOMAIN,
-    NEEDRESTART_TIMEOUT,
+    DETACHED_UPGRADE_DIR,
     REBOOT_TIMEOUT,
     SERVICE_RESTART_EXCLUDE_PATTERNS,
     SERVICE_RESTART_TIMEOUT,
@@ -38,20 +35,49 @@ from .const import (
     UPGRADE_UNIT,
     UPGRADE_UNIT_TIMEOUT,
 )
+from .errors import (
+    ServerAuthError,
+    ServerCommandError,
+    ServerConnectionError,
+    ServerHostKeyError,
+    ServerUnsupportedError,
+    ServerUpdaterError,
+)
+from .package_managers import (
+    DETECT_COMMAND,
+    PackageManager,
+    UpgradablePackage,
+    detect_package_manager,
+    version_key,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 
-# sudoers rules can allow exactly this command: nothing in it varies.
-# RemainAfterExit keeps the result until it was read, and KillMode leaves
-# daemons alone that package scripts started within the unit. The language is
-# fixed because apt's messages are evaluated.
-_UPGRADE_UNIT_COMMAND = (
-    f"systemd-run --quiet --unit={UPGRADE_UNIT} --property=RemainAfterExit=yes "
-    "--property=KillMode=process --setenv=DEBIAN_FRONTEND=noninteractive "
-    "--setenv=LC_ALL=C.UTF-8 "
-    "/usr/bin/apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade"
-)
+# Without systemd, upgrades run in a session of their own instead, so that they
+# don't end with the SSH connection either. The directory holds the process's ID
+# with its start time (IDs are reused), its output and finally its exit status.
+# This runs as the login user and only the upgrade itself with sudo, so that no
+# sudoers rule has to allow a shell. {upgrade} reads a sudo password from
+# {stdin}.
+_DETACHED_START = f"""d="{DETACHED_UPGRADE_DIR}"
+rm -rf "$d" && mkdir -m 700 "$d" || exit 1
+exec 3<&0
+setsid sh -c {{job}} "$d" {{stdin}} 3<&- >/dev/null 2>&1 &
+p=$!
+echo "$p $(cut -d " " -f 22 "/proc/$p/stat" 2>/dev/null)" >"$d/pid"
+"""
+_DETACHED_JOB = '{upgrade} >"$0/log" 2>&1; echo $? >"$0/status"'
+_DETACHED_STATE = f"""d="{DETACHED_UPGRADE_DIR}"
+p= s=
+[ -f "$d/pid" ] && read -r p s <"$d/pid"
+if [ -s "$d/status" ]; then cat "$d/status"
+elif [ -n "$s" ] &&
+    [ "$(cut -d " " -f 22 "/proc/$p/stat" 2>/dev/null)" = "$s" ]; then echo running
+elif [ -s "$d/status" ]; then cat "$d/status"
+else echo none
+fi
+"""
 
 # States of the upgrade unit.
 _UNIT_RUNNING = "running"
@@ -67,50 +93,10 @@ _SERVICE_RESTART_EXCLUDE_RE = re.compile("|".join(SERVICE_RESTART_EXCLUDE_PATTER
 
 
 def split_restartable_services(services: list[str]) -> tuple[list[str], list[str]]:
-    """Split needrestart's services into (safe to restart, excluded)."""
+    """Split outdated services into (safe to restart, excluded)."""
     safe = [s for s in services if not _SERVICE_RESTART_EXCLUDE_RE.fullmatch(s)]
     excluded = [s for s in services if _SERVICE_RESTART_EXCLUDE_RE.fullmatch(s)]
     return safe, excluded
-
-
-class ServerUpdaterError(HomeAssistantError):
-    """Base error for this integration, with a translated message.
-
-    key is the message's key under "exceptions" in the translations.
-    """
-
-    def __init__(self, key: str, **placeholders: object) -> None:
-        super().__init__(
-            translation_domain=DOMAIN,
-            translation_key=key,
-            translation_placeholders={k: str(v) for k, v in placeholders.items()},
-        )
-
-
-class ServerConnectionError(ServerUpdaterError):
-    """Raised when the SSH connection cannot be established."""
-
-
-class ServerAuthError(ServerConnectionError):
-    """Raised when the server rejects the login credentials."""
-
-
-class ServerHostKeyError(ServerConnectionError):
-    """Raised when the server's host key doesn't match the pinned one.
-
-    Either the server was reinstalled / its address now points to another
-    machine, or someone is intercepting the connection. Credentials are
-    never sent in that case: host key verification happens before
-    authentication.
-    """
-
-
-class ServerCommandError(ServerUpdaterError):
-    """Raised when a remote command fails."""
-
-
-class ServerUnsupportedError(ServerUpdaterError):
-    """Raised when the server has no apt-get, e.g. Fedora, Arch Linux or Alpine."""
 
 
 def build_command(
@@ -175,17 +161,6 @@ async def async_fetch_host_key(host: str, port: int) -> str:
 
 
 @dataclass
-class UpgradablePackage:
-    """One package with a pending upgrade, or one Windows update."""
-
-    name: str
-    new_version: str | None = None
-    current_version: str | None = None
-    # Windows only: number of the update's support article, e.g. KB5066782.
-    kb: str | None = None
-
-
-@dataclass
 class ProxmoxGuest:
     """A Proxmox VE VM or container."""
 
@@ -213,7 +188,7 @@ class UpdateCheckResult:
     os_version: str | None = None
     # Unix timestamp of the last boot, by Home Assistant's clock.
     boot_time: int | None = None
-    # None if needrestart isn't installed.
+    # None if the server lacks the tool to find them (needrestart, needs-restarting).
     services_to_restart: list[str] | None = None
     # Proxmox VE only: guests with "start at boot" that aren't running. None
     # if not a Proxmox VE host, the guest list couldn't be read, or the check
@@ -333,6 +308,7 @@ class ServerConnection:
         self.server_host_key: str | None = None
         # sudo refused DEBIAN_FRONTEND=... once; don't try again.
         self._env_rejected = False
+        self._package_manager: PackageManager | None = None
         self._conn: asyncssh.SSHClientConnection | None = None
 
     async def __aenter__(self) -> "ServerConnection":
@@ -445,6 +421,7 @@ class ServerConnection:
         use_sudo: bool = False,
         timeout: int = COMMAND_TIMEOUT,
         env: dict[str, str] | None = None,
+        stdin: str | None = None,
     ) -> asyncssh.SSHCompletedProcess:
         if self._conn is None:
             raise ServerConnectionError("not_connected")
@@ -458,7 +435,7 @@ class ServerConnection:
 
         try:
             return await asyncio.wait_for(
-                self._conn.run(full_command, input=stdin_data, check=False),
+                self._conn.run(full_command, input=stdin_data or stdin, check=False),
                 timeout=timeout,
             )
         except asyncio.TimeoutError as err:
@@ -469,12 +446,12 @@ class ServerConnection:
     async def async_test_connection(self) -> str:
         """Connect and return the remote OS pretty name, validating sudo if configured."""
         os_release = await self._get_os_release()
-        await self._async_require_apt(os_release)
+        packages = await self._async_get_package_manager(os_release)
         os_name = os_release.get("PRETTY_NAME")
 
         if self._use_sudo:
-            # apt-get rather than e.g. "true", which narrow sudoers rules don't allow.
-            result = await self._run("apt-get --version", use_sudo=True)
+            # Not e.g. "true", which narrow sudoers rules don't allow.
+            result = await self._run(packages.sudo_check, use_sudo=True)
             if result.exit_status != 0:
                 raise ServerConnectionError("sudo_check_failed")
 
@@ -489,19 +466,23 @@ class ServerConnection:
     async def _get_os_name(self) -> str | None:
         return (await self._get_os_release()).get("PRETTY_NAME")
 
-    async def _async_require_apt(self, os_release: dict[str, str]) -> None:
-        """Refuse servers without apt-get, whose updates this can't see.
-
-        Checks for the command instead of the distribution's name, so that
-        derivatives such as Raspberry Pi OS, Linux Mint or Armbian work.
-        """
-        result = await self._run("command -v apt-get >/dev/null && echo yes || echo no")
-        if str(result.stdout or "").strip() != "yes":
-            raise ServerUnsupportedError(
-                "unsupported_system",
-                host=self._host,
-                system=os_release.get("PRETTY_NAME") or os_release.get("ID") or "?",
-            )
+    async def _async_get_package_manager(
+        self, os_release: dict[str, str] | None = None
+    ) -> PackageManager:
+        """Return the server's package manager; refuse servers without a supported one."""
+        if self._package_manager is None:
+            if os_release is None:
+                os_release = await self._get_os_release()
+            result = await self._run(DETECT_COMMAND)
+            manager = detect_package_manager(str(result.stdout or ""), os_release)
+            if manager is None:
+                raise ServerUnsupportedError(
+                    "unsupported_system",
+                    host=self._host,
+                    system=os_release.get("PRETTY_NAME") or os_release.get("ID") or "?",
+                )
+            self._package_manager = manager(self._run, self._host)
+        return self._package_manager
 
     async def _get_os_version(self, os_release: dict[str, str]) -> str | None:
         """Return a human-readable, point-release-precise OS version.
@@ -526,50 +507,13 @@ class ServerConnection:
     async def async_check_updates(self) -> UpdateCheckResult:
         """Check for available package updates and whether a reboot is required."""
         os_release = await self._get_os_release()
+        manager = await self._async_get_package_manager(os_release)
         os_version = await self._get_os_version(os_release)
-
-        if self._refresh_apt_cache:
-            refresh = await self._run(
-                "apt-get update -qq", use_sudo=True, timeout=COMMAND_TIMEOUT
-            )
-            if refresh.exit_status != 0:
-                _LOGGER.warning(
-                    "apt-get update on %s failed (exit %s): %s",
-                    self._host,
-                    refresh.exit_status,
-                    str(refresh.stderr).strip(),
-                )
-
-        list_result = await self._run("apt list --upgradable")
-        if list_result.exit_status != 0:
-            # Without this, a server without apt would always seem up to date.
-            await self._async_require_apt(os_release)
-            raise ServerCommandError(
-                "command_failed",
-                command="apt list --upgradable",
-                error=str(list_result.stderr or "").strip() or f"exit {list_result.exit_status}",
-            )
-        packages = _parse_upgradable(str(list_result.stdout or ""))
-
-        reboot_result = await self._run(
-            "test -f /var/run/reboot-required && echo yes || echo no"
-        )
-        reboot_required = str(reboot_result.stdout or "").strip() == "yes"
-
-        reboot_packages: list[str] = []
-        if reboot_required:
-            pkgs_result = await self._run(
-                "cat /var/run/reboot-required.pkgs 2>/dev/null || true"
-            )
-            reboot_packages = [
-                line.strip()
-                for line in str(pkgs_result.stdout or "").splitlines()
-                if line.strip()
-            ]
-
-        running_kernel, newest_kernel = await self._get_kernels()
+        packages = await manager.async_pending(self._refresh_apt_cache)
+        reboot_required, reboot_packages = await manager.async_reboot_required()
+        running_kernel, newest_kernel = await self._get_kernels(manager)
         boot_time = await self._get_boot_time()
-        services = await self._get_services_to_restart()
+        services = await manager.async_services_to_restart()
         guests = (
             await self._get_autostart_guests_stopped()
             if self._check_guests and os_version and os_version.startswith("Proxmox VE")
@@ -591,19 +535,17 @@ class ServerConnection:
             new_os_version=_new_proxmox_version(os_version, packages),
         )
 
-    async def _get_kernels(self) -> tuple[str | None, str | None]:
+    async def _get_kernels(self, manager: PackageManager) -> tuple[str | None, str | None]:
         """Return the running kernel and the newest installed one of the same flavor."""
-        result = await self._run(
-            "uname -r && { ls -1 /boot/vmlinuz-* 2>/dev/null || true; }"
-        )
+        result = await self._run(f"uname -r && {{ {manager.kernels} || true; }}")
         lines = [line.strip() for line in str(result.stdout or "").splitlines() if line.strip()]
         if result.exit_status != 0 or not lines:
             return None, None
         running = lines[0]
         installed = [
-            line.removeprefix("/boot/vmlinuz-")
+            line.removeprefix(manager.kernel_path_prefix)
             for line in lines[1:]
-            if line.startswith("/boot/vmlinuz-")
+            if line.startswith(manager.kernel_path_prefix)
         ]
         return running, _newest_kernel(running, installed)
 
@@ -621,28 +563,6 @@ class ServerConnection:
             return round(now - float(str(result.stdout or "").split()[0]))
         except (IndexError, ValueError):
             return None
-
-    async def _get_services_to_restart(self) -> list[str] | None:
-        """Services running outdated binaries/libraries, as listed by needrestart.
-
-        Returns None if needrestart isn't installed. Needs root to see all
-        processes, hence sudo.
-        """
-        check = await self._run("test -x /usr/sbin/needrestart && echo yes || echo no")
-        if str(check.stdout or "").strip() != "yes":
-            return None
-        result = await self._run(
-            "needrestart -b", use_sudo=True, timeout=NEEDRESTART_TIMEOUT
-        )
-        if result.exit_status != 0:
-            _LOGGER.warning(
-                "needrestart on %s failed (exit %s): %s",
-                self._host,
-                result.exit_status,
-                str(result.stderr).strip(),
-            )
-            return []
-        return _parse_needrestart(str(result.stdout or ""))
 
     async def _get_autostart_guests_stopped(self) -> list[ProxmoxGuest] | None:
         """Proxmox VE guests with onboot=1 that aren't running.
@@ -714,19 +634,20 @@ class ServerConnection:
             )
 
     async def async_apply_updates(self) -> None:
-        """Run apt-get update and a non-interactive dist-upgrade.
+        """Refresh the package lists and install all updates without asking.
 
         If downloading packages fails (typically a 404 because the mirror's
         package index references files it doesn't serve yet), the package
         lists are refreshed once more, bypassing HTTP caches, and the upgrade
         is retried once - which is what apt itself suggests in that case.
-        apt doesn't install anything when a download fails, so the retry is
-        safe.
+        Nothing or only complete packages are installed when a download fails,
+        so the retry is safe.
         """
-        await self._async_apt_update("apt-get update -qq")
+        manager = await self._async_get_package_manager()
+        await self._async_refresh_packages(manager.refresh)
 
-        error = await self._async_dist_upgrade()
-        if error is not None and _is_fetch_failure(error):
+        error = await self._async_upgrade(manager)
+        if error is not None and manager.is_fetch_failure(error):
             _LOGGER.warning(
                 "Packages on %s could not be downloaded, refreshing the package "
                 "lists and retrying in %s s: %s",
@@ -735,45 +656,47 @@ class ServerConnection:
                 error,
             )
             await asyncio.sleep(APT_FETCH_RETRY_DELAY)
-            await self._async_apt_update(
-                "apt-get update -qq -o Acquire::http::No-Cache=true"
-            )
-            error = await self._async_dist_upgrade()
-        _raise_upgrade_error(error)
+            await self._async_refresh_packages(manager.refresh_again)
+            error = await self._async_upgrade(manager)
+        _raise_upgrade_error(error, manager)
 
     async def async_finish_upgrade(self) -> None:
         """Wait for an upgrade started over an earlier connection."""
-        _raise_upgrade_error(await self._async_follow_upgrade())
+        manager = await self._async_get_package_manager()
+        _raise_upgrade_error(await self._async_follow_upgrade(manager), manager)
 
-    async def _async_apt_update(self, command: str) -> None:
+    async def _async_refresh_packages(self, command: str | None) -> None:
+        if command is None:
+            return
         update = await self._run(command, use_sudo=True, timeout=COMMAND_TIMEOUT)
         if update.exit_status != 0:
             raise ServerCommandError(
                 "command_failed",
-                command="apt-get update",
+                command=" ".join(command.split()[:2]),
                 error=str(update.stderr).strip(),
             )
 
-    async def _async_dist_upgrade(self) -> str | None:
+    async def _async_upgrade(self, manager: PackageManager) -> str | None:
         """Upgrade all packages; return the error output if that failed.
 
-        Runs as a systemd unit, so an upgrade isn't cut off halfway if the
-        connection drops or Home Assistant restarts. Where that isn't possible
-        (no systemd, or sudo doesn't allow it), it runs in the SSH session.
+        Runs as a systemd unit, or detached on distributions without systemd,
+        so an upgrade isn't cut off halfway if the connection drops or Home
+        Assistant restarts. Where that isn't possible (no running systemd, or
+        sudo doesn't allow it), it runs in the SSH session.
         """
-        state = await self._async_upgrade_unit_state()
+        state = await self._async_upgrade_state(manager)
         if state == _UNIT_RUNNING:
             raise ServerCommandError("upgrade_already_running", host=self._host)
         if state in (_UNIT_DONE, _UNIT_FAILED):
-            await self._async_clear_upgrade_unit(state)
+            await self._async_clear_upgrade(manager, state)
 
         self._set_upgrade_pending(True)
         if state not in (_UNIT_UNSUPPORTED, _UNIT_UNKNOWN):
-            if await self._async_start_upgrade_unit():
-                return await self._async_follow_upgrade()
+            if await self._async_start_upgrade(manager):
+                return await self._async_follow_upgrade(manager)
 
         try:
-            result = await self._async_dist_upgrade_in_session()
+            result = await self._async_upgrade_in_session(manager)
         except ServerCommandError:
             # Nothing left on the server to follow.
             self._set_upgrade_pending(False)
@@ -787,7 +710,14 @@ class ServerConnection:
         if self._on_upgrade_pending:
             self._on_upgrade_pending(pending)
 
-    async def _async_upgrade_unit_state(self) -> str:
+    async def _async_upgrade_state(self, manager: PackageManager) -> str:
+        if manager.upgrade_unit is None:
+            result = await self._run(f"sh -c {shlex.quote(_DETACHED_STATE)}")
+            state = str(result.stdout or "").strip()
+            if state.isdecimal():
+                return _UNIT_DONE if state == "0" else _UNIT_FAILED
+            return state if state in (_UNIT_RUNNING, _UNIT_NONE) else _UNIT_UNKNOWN
+
         result = await self._run(
             f"systemctl show {UPGRADE_UNIT} --property=ActiveState,SubState"
         )
@@ -804,10 +734,20 @@ class ServerConnection:
             return _UNIT_DONE
         return {"failed": _UNIT_FAILED, "inactive": _UNIT_NONE}.get(active, _UNIT_RUNNING)
 
-    async def _async_start_upgrade_unit(self) -> bool:
-        """Return False if the server refused to run the upgrade as a unit."""
+    async def _async_start_upgrade(self, manager: PackageManager) -> bool:
+        """Return False if the server refused to run the upgrade on its own."""
         try:
-            result = await self._run(_UPGRADE_UNIT_COMMAND, use_sudo=True)
+            if manager.upgrade_unit is None:
+                upgrade, stdin = build_command(
+                    manager.upgrade, use_sudo=self._use_sudo, sudo_password=self._sudo_password
+                )
+                script = _DETACHED_START.format(
+                    job=shlex.quote(_DETACHED_JOB.format(upgrade=upgrade)),
+                    stdin="<&3" if stdin else "</dev/null",
+                )
+                result = await self._run(f"sh -c {shlex.quote(script)}", stdin=stdin)
+            else:
+                result = await self._run(manager.upgrade_unit, use_sudo=True)
         except ServerCommandError as err:
             # It may have been started nevertheless, so never start another one.
             _LOGGER.debug("No answer to starting the upgrade on %s: %s", self._host, err)
@@ -816,22 +756,22 @@ class ServerConnection:
         if result.exit_status == 0:
             return True
         _LOGGER.info(
-            "Can't run the upgrade of %s as a systemd unit (%s), so it depends on the "
-            "SSH connection. The README lists the required sudoers rule",
+            "Can't run the upgrade of %s on its own (%s), so it depends on the SSH "
+            "connection. The README lists the required sudoers rule",
             self._host,
             str(result.stderr or "").strip(),
         )
         return False
 
-    async def _async_follow_upgrade(self) -> str | None:
-        """Wait for the upgrade unit; return the end of its log if it failed."""
+    async def _async_follow_upgrade(self, manager: PackageManager) -> str | None:
+        """Wait for the upgrade; return the end of its log if it failed."""
         loop = asyncio.get_running_loop()
         started = last_answer = loop.time()
         while True:
             try:
                 if self._conn is None:
                     await self._connect()
-                state = await self._async_upgrade_unit_state()
+                state = await self._async_upgrade_state(manager)
             except (ServerAuthError, ServerHostKeyError) as err:
                 # Retrying could get Home Assistant locked out (e.g. fail2ban).
                 raise ServerCommandError("upgrade_connection_lost", host=self._host) from err
@@ -843,14 +783,16 @@ class ServerConnection:
             if state not in (_UNIT_RUNNING, _UNIT_UNKNOWN):
                 self._set_upgrade_pending(False)
             if state == _UNIT_DONE:
-                await self._async_clear_upgrade_unit(state)
+                await self._async_clear_upgrade(manager, state)
                 return None
             if state == _UNIT_FAILED:
-                error = await self._async_upgrade_log()
-                await self._async_clear_upgrade_unit(state)
+                error = await self._async_upgrade_log(manager)
+                await self._async_clear_upgrade(manager, state)
                 return error
             if state in (_UNIT_NONE, _UNIT_UNSUPPORTED):
-                raise ServerCommandError("upgrade_interrupted", host=self._host)
+                raise ServerCommandError(
+                    "upgrade_interrupted", host=self._host, command=manager.repair
+                )
 
             now = loop.time()
             if state != _UNIT_UNKNOWN:
@@ -861,7 +803,15 @@ class ServerConnection:
                 raise ServerCommandError("upgrade_still_running", host=self._host)
             await asyncio.sleep(UPGRADE_POLL_INTERVAL)
 
-    async def _async_upgrade_log(self) -> str:
+    async def _async_upgrade_log(self, manager: PackageManager) -> str:
+        if manager.upgrade_unit is None:
+            fallback = f"{DETACHED_UPGRADE_DIR}/log"
+            try:
+                result = await self._run(f'tail -n 20 "{fallback}"')
+            except ServerCommandError:
+                return fallback
+            return str(result.stdout or "").strip() or fallback
+
         fallback = f"journalctl --unit={UPGRADE_UNIT}"
         try:
             result = await self._run(
@@ -871,8 +821,15 @@ class ServerConnection:
             return fallback
         return _parse_upgrade_log(str(result.stdout or "")) or fallback
 
-    async def _async_clear_upgrade_unit(self, state: str) -> None:
-        """Remove the finished unit, so that the next upgrade can start."""
+    async def _async_clear_upgrade(self, manager: PackageManager, state: str) -> None:
+        """Remove what the finished upgrade left, so that the next one can start."""
+        if manager.upgrade_unit is None:
+            try:
+                await self._run(f'rm -rf "{DETACHED_UPGRADE_DIR}"')
+            except ServerCommandError as err:
+                _LOGGER.debug("Couldn't clean up the upgrade on %s: %s", self._host, err)
+            return
+
         action = "reset-failed" if state == _UNIT_FAILED else "stop"
         try:
             result = await self._run(f"systemctl {action} {UPGRADE_UNIT}", use_sudo=True)
@@ -887,14 +844,16 @@ class ServerConnection:
                 str(result.stderr or "").strip(),
             )
 
-    async def _async_dist_upgrade_in_session(self) -> asyncssh.SSHCompletedProcess:
-        command = 'apt-get -y -o Dpkg::Options::="--force-confold" dist-upgrade'
-        if not self._env_rejected:
+    async def _async_upgrade_in_session(
+        self, manager: PackageManager
+    ) -> asyncssh.SSHCompletedProcess:
+        command = manager.upgrade
+        if manager.upgrade_env and not self._env_rejected:
             result = await self._run(
                 command,
                 use_sudo=True,
                 timeout=UPDATE_TIMEOUT,
-                env={"DEBIAN_FRONTEND": "noninteractive"},
+                env=manager.upgrade_env,
             )
             if result.exit_status == 0 or not _is_env_rejection(str(result.stderr)):
                 return result
@@ -1147,37 +1106,6 @@ class ServerConnection:
             )
 
 
-_UPGRADABLE_RE = re.compile(
-    r"^(?P<name>[^/\s]+)/\S+\s+(?P<new>\S+)\s+\S+"
-    r"(?:\s+\[upgradable from: (?P<current>[^\]]+)\])?"
-)
-
-
-def _parse_upgradable(output: str) -> list[UpgradablePackage]:
-    """Parse `apt list --upgradable` output.
-
-    Lines look like:
-    openssl/stable-security 3.0.15-1~deb12u1 amd64 [upgradable from: 3.0.14-1~deb12u2]
-    """
-    packages: list[UpgradablePackage] = []
-    for line in output.splitlines():
-        line = line.strip()
-        if not line or line.startswith("Listing...") or "/" not in line:
-            continue
-        match = _UPGRADABLE_RE.match(line)
-        if match:
-            packages.append(
-                UpgradablePackage(
-                    name=match.group("name"),
-                    new_version=match.group("new"),
-                    current_version=match.group("current"),
-                )
-            )
-        else:
-            packages.append(UpgradablePackage(name=line.split("/", 1)[0].strip()))
-    return packages
-
-
 def _new_proxmox_version(
     os_version: str | None, packages: list[UpgradablePackage]
 ) -> str | None:
@@ -1190,36 +1118,26 @@ def _new_proxmox_version(
     return None
 
 
-def _parse_needrestart(output: str) -> list[str]:
-    """Parse `needrestart -b` output (lines like `NEEDRESTART-SVC: ssh.service`)."""
-    services = []
-    for line in output.splitlines():
-        key, _, value = line.partition(":")
-        if key.strip() == "NEEDRESTART-SVC" and value.strip():
-            services.append(value.strip())
-    return sorted(set(services))
-
-
 def _kernel_flavor(release: str) -> str:
     """Return the flavor of a kernel release, e.g. "pve" for "6.8.12-4-pve".
 
     That is what remains without the leading version parts, whose number
     depends on the distribution: "6.12.41+deb13-cloud-amd64" (Debian 13),
     "6.5.0-0.deb12.4-amd64" (backports), "6.6.51+rpt-rpi-v8" (Raspberry Pi).
-    Empty for self-built kernels without a suffix.
+    Empty for self-built kernels without a suffix, and for the default kernels
+    of Fedora and RHEL ("5.14.0-503.11.1.el9_5.x86_64"); others of theirs are
+    recognized by what surrounds the architecture ("...el9_5.x86_64+rt",
+    "...el9uek.x86_64").
     """
+    if match := re.search(
+        r"\.(?:fc|el|amzn)\d+(?:_\d+)?([^+]*?)\.(?:x86_64|aarch64|ppc64le|s390x|i686)(\+.*)?$",
+        release,
+    ):
+        return f"{match.group(1)}{match.group(2) or ''}"
     parts = release.split("-")
     while parts and re.match(r"\d|rc\d", parts[0]):
         parts.pop(0)
     return "-".join(parts)
-
-
-def _version_key(release: str) -> list[tuple[int, int, str]]:
-    """Natural sort key, comparable to `sort -V` for kernel release strings."""
-    return [
-        (0, int(part), "") if part.isdigit() else (1, 0, part)
-        for part in re.findall(r"\d+|\D+", release)
-    ]
 
 
 def _newest_kernel(running: str, installed: list[str]) -> str:
@@ -1230,25 +1148,25 @@ def _newest_kernel(running: str, installed: list[str]) -> str:
     """
     flavor = _kernel_flavor(running)
     candidates = [k for k in installed if _kernel_flavor(k) == flavor]
-    return max([running, *candidates], key=_version_key)
+    return max([running, *candidates], key=version_key)
 
 
-def _raise_upgrade_error(error: str | None) -> None:
+def _raise_upgrade_error(error: str | None, manager: PackageManager) -> None:
     if error is None:
         return
-    if _is_fetch_failure(error):
+    if manager.downloads_first and manager.is_fetch_failure(error):
         raise ServerCommandError("package_download_failed", error=error)
-    raise ServerCommandError("command_failed", command="apt-get dist-upgrade", error=error)
+    raise ServerCommandError("command_failed", command=manager.upgrade_label, error=error)
 
 
 def _parse_upgrade_log(output: str) -> str:
     """Return what the last run of the upgrade unit wrote to the journal."""
     lines: list[str] = []
     for line in output.split("\n"):
-        # Only the final state of dpkg's progress indicator.
+        # Only the final state of a progress indicator.
         line = line.rstrip("\r").rsplit("\r", 1)[-1]
         # systemd's own messages; older versions name the command, not the unit.
-        if re.match(rf"Started .*({re.escape(UPGRADE_UNIT)}|dist-upgrade)", line):
+        if re.match(rf"Started .*({re.escape(UPGRADE_UNIT)}|/usr/bin/(apt-get|dnf) )", line):
             lines = []
         elif line.strip() and not line.startswith(f"{UPGRADE_UNIT}: "):
             lines.append(line)
@@ -1263,11 +1181,6 @@ def _is_env_rejection(stderr: str) -> bool:
     return "DEBIAN_FRONTEND" in stderr and bool(
         re.search(r"not allowed|not permitted|command not found|environment", stderr, re.I)
     )
-
-
-def _is_fetch_failure(stderr: str) -> bool:
-    """Return True if apt failed because package files couldn't be downloaded."""
-    return "Unable to fetch some archives" in stderr or "Failed to fetch" in stderr
 
 
 def _parse_os_release(output: str) -> dict[str, str]:

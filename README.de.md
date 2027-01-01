@@ -7,9 +7,10 @@
 
 [English](README.md) | **Deutsch**
 
-Home Assistant Custom Integration, die Linux-Server (Debian, Ubuntu, Proxmox VE)
-per SSH auf verfügbare Paket-Updates prüft und Updates/Reboots direkt aus
-Home Assistant heraus anstoßen kann. Ebenso Windows-Updates auf
+Home Assistant Custom Integration, die Linux-Server (Debian, Ubuntu, Proxmox VE,
+Fedora, RHEL, Rocky Linux, AlmaLinux, Alpine Linux) per SSH auf verfügbare
+Paket-Updates prüft und Updates/Reboots direkt aus Home Assistant heraus
+anstoßen kann. Ebenso Windows-Updates auf
 [Windows Server](#windows-server) über WinRM und Firmware-Updates auf
 [OPNsense](#opnsense)-Firewalls über deren API.
 
@@ -27,6 +28,7 @@ anderen Sprachen gilt Englisch. Log-Meldungen sind immer auf Englisch.
 - [Neustart-Überwachung, Ereignisse & Benachrichtigungen](#neustart-überwachung-ereignisse--benachrichtigungen)
 - [Dienste neu starten (needrestart)](#dienste-neu-starten-needrestart)
 - [Proxmox VE: Gäste mit Autostart](#proxmox-ve-gäste-mit-autostart)
+- [Fedora, RHEL und Alpine](#fedora-rhel-und-alpine)
 - [Wartungsaktion für Automationen](#wartungsaktion-für-automationen)
 - [Docker-Container-Updates](#docker-container-updates)
 - [Windows Server](#windows-server)
@@ -49,13 +51,13 @@ anderen Sprachen gilt Englisch. Log-Meldungen sind immer auf Englisch.
 |---|---|---|
 | `update.<server>_system_packages` | update | Ausstehende Paket-Updates des Servers – erscheint unter **Einstellungen → Updates** neben Core, Add-ons und HACS (siehe unten) |
 | `binary_sensor.<server>_reboot_required` | binary_sensor | An, wenn der Server einen Neustart benötigt (`/var/run/reboot-required` oder neuerer Kernel installiert als aktiv). Attribute: `reboot_required_packages`, `running_kernel`, `newest_kernel` |
-| `button.<server>_update` | button | Führt `apt-get update && apt-get dist-upgrade` auf dem Server aus |
+| `button.<server>_update` | button | Installiert alle Paket-Updates auf dem Server (`apt-get update && apt-get dist-upgrade`, `dnf upgrade` oder `apk upgrade`) |
 | `button.<server>_update_and_reboot` | button | Wie oben, anschließend Neustart des Servers |
 | `button.<server>_reboot` | button | Startet den Server neu, **ohne** vorher Updates einzuspielen |
 | `binary_sensor.<server>_reachable` | binary_sensor | Ob die letzte Abfrage den Server per SSH erreicht hat. Bleibt auch bei ausgefallenem Server verfügbar (dann „aus“). Attribut: `rebooting` |
 | `sensor.<server>_last_boot` | sensor | Zeitpunkt des letzten Starts (aus der Laufzeit berechnet, auch in LXC-Containern) |
-| `sensor.<server>_services_to_restart` | sensor | Nur mit `needrestart`: Anzahl Dienste mit veralteten Bibliotheken. Attribute: `services`, `excluded_services` |
-| `button.<server>_restart_services` | button | Nur mit `needrestart`: startet diese Dienste neu (siehe unten) |
+| `sensor.<server>_services_to_restart` | sensor | Nur mit `needrestart` oder `dnf needs-restarting`: Anzahl Dienste mit veralteten Bibliotheken. Attribute: `services`, `excluded_services` |
+| `button.<server>_restart_services` | button | Nur mit `needrestart` oder `dnf needs-restarting`: startet diese Dienste neu (siehe unten) |
 | `binary_sensor.<server>_autostart_guests_stopped` | binary_sensor | Nur Proxmox VE: an, solange Gäste mit „Beim Booten starten“ nicht laufen. Attribut: `guests` |
 | `button.<server>_rescan_containers` | button | Durchsucht den Server erneut nach Docker-Containern (siehe unten) |
 | `button.<server>_prune_unused_images` | button | Entfernt ungenutzte (dangling) Docker-Images (`docker image prune -f`) |
@@ -227,6 +229,31 @@ der Neustart-Überwachung (siehe oben) – Gäste mit Startverzögerung haben
 dafür bis zu 15 Minuten Zeit.
 
 Benötigt `pvesh` mit Root-Rechten (siehe [Sudo-Konfiguration](#sudo-konfiguration)).
+
+## Fedora, RHEL und Alpine
+
+Alles funktioniert wie unter Debian, mit diesen Unterschieden:
+
+| | Fedora, RHEL, Rocky Linux, AlmaLinux | Alpine Linux |
+|---|---|---|
+| Updates suchen | `dnf check-update` | `apk update`, `apk upgrade --simulate` |
+| Updates installieren | `dnf upgrade` | `apk upgrade` |
+| Neustart erforderlich | neuerer Kernel in `/boot` oder `dnf needs-restarting` | neuerer Kernel in `/lib/modules` |
+| Neu zu startende Dienste | `dnf needs-restarting` | nicht verfügbar |
+
+- **Fedora, RHEL und dessen Ableger** brauchen das Plugin `needs-restarting`, um zu
+  erkennen, welche Dienste neu zu starten sind und ob außer dem Kernel weitere
+  Updates einen Neustart erfordern. Falls es fehlt:
+  - Fedora: `dnf install dnf5-plugins`
+  - RHEL, Rocky Linux, AlmaLinux: `dnf install dnf-plugins-core`
+- **Alpine**: als `root` anmelden oder `sudo` installieren (`doas` wird nicht
+  unterstützt). Im Diskless-Modus gehen Updates beim nächsten Neustart verloren,
+  wenn man sie nicht selbst sichert (`lbu commit`).
+- Angeboten werden nur Updates innerhalb der installierten Version, keine Upgrades
+  auf die nächste (z. B. Fedora 44 auf 45 oder Alpine 3.24 auf 3.25).
+- Image-basierte Systeme wie Fedora CoreOS, Silverblue oder bootc werden nicht
+  unterstützt.
+- Die sudoers-Regeln sind andere, siehe [Sudo-Konfiguration](#sudo-konfiguration).
 
 ## Wartungsaktion für Automationen
 
@@ -613,9 +640,9 @@ zeigt auf einen anderen Server), fragen die erneute Authentifizierung bzw. „Ne
 konfigurieren“ auf dieselbe Weise nach.
 
 Über die Optionen des jeweiligen Config Entry lassen sich das Abfrageintervall
-(Standard: 6 Stunden) und ob vor jeder Prüfung `apt-get update` ausgeführt
-werden soll, anpassen. Beim Start von Home Assistant lässt die erste Prüfung
-`apt-get update` und die Docker-Suche aus, damit sich der Start nicht
+(Standard: 6 Stunden) und ob vor jeder Prüfung die Paketlisten aktualisiert
+werden sollen (z. B. `apt-get update`), anpassen. Beim Start von Home Assistant
+lässt die erste Prüfung das und die Docker-Suche aus, damit sich der Start nicht
 verzögert. Die Docker-Suche läuft dann im Hintergrund, und eine vollständige
 Prüfung folgt, sobald Home Assistant gestartet ist.
 
@@ -631,7 +658,9 @@ Passwort wird bei jedem privilegierten Befehl per `sudo -S` übergeben.
 Sudo-Passwort-Feld leer lassen und stattdessen auf dem Server genau die
 Befehle freigeben, die die Integration ausführt. Dazu mit
 `visudo -f /etc/sudoers.d/ha-server-updater` eintragen und in der letzten Zeile
-`ha_updater` durch den in Home Assistant konfigurierten Benutzernamen ersetzen:
+`ha_updater` durch den in Home Assistant konfigurierten Benutzernamen ersetzen.
+
+Für **Debian, Ubuntu und Proxmox VE**:
 
 ```
 # Updates und Neustart
@@ -650,6 +679,38 @@ Cmnd_Alias HA_SERVICES = /usr/sbin/needrestart -b, /usr/bin/systemctl restart *
 Cmnd_Alias HA_PROXMOX = /usr/bin/pvesh get *
 
 ha_updater ALL=(root) NOPASSWD: HA_UPDATE, HA_SERVICES, HA_PROXMOX
+```
+
+Für **Fedora, RHEL, Rocky Linux und AlmaLinux**:
+
+```
+# Updates und Neustart
+Cmnd_Alias HA_UPDATE = /usr/bin/dnf --version, \
+    /usr/bin/dnf -q check-update, \
+    /usr/bin/dnf -q --refresh check-update, \
+    /usr/bin/dnf -q needs-restarting -r, \
+    /usr/bin/systemd-run --quiet --unit\=server-updater-upgrade.service --property\=RemainAfterExit\=yes --property\=KillMode\=process --setenv\=LC_ALL\=C.UTF-8 /usr/bin/dnf -y --refresh upgrade, \
+    /usr/bin/systemctl stop server-updater-upgrade.service, \
+    /usr/bin/systemctl reset-failed server-updater-upgrade.service, \
+    /usr/bin/journalctl --unit\=server-updater-upgrade.service --lines\=20 --output\=cat --no-pager, \
+    /usr/bin/dnf -y --refresh upgrade, \
+    /usr/sbin/reboot ""
+# Dienste mit veralteten Bibliotheken
+Cmnd_Alias HA_SERVICES = /usr/bin/dnf -q needs-restarting -s, /usr/bin/systemctl restart *
+
+ha_updater ALL=(root) NOPASSWD: HA_UPDATE, HA_SERVICES
+```
+
+Für **Alpine Linux** (`visudo` gehört zum Paket `sudo`):
+
+```
+# Updates und Neustart
+Cmnd_Alias HA_UPDATE = /sbin/apk --version, \
+    /sbin/apk update -q, \
+    /sbin/apk upgrade, \
+    /sbin/reboot ""
+
+ha_updater ALL=(root) NOPASSWD: HA_UPDATE
 ```
 
 Nicht benötigte Zeilen können bleiben oder samt ihrem Namen in der letzten
@@ -672,12 +733,14 @@ in der Gruppe `docker`. Beides kommt vollem Root-Zugriff gleich.
 
 ## Voraussetzungen auf dem Zielserver
 
-- Debian, Ubuntu oder Proxmox VE (apt-basiert); siehe auch
-  [Windows Server](#windows-server) und [OPNsense](#opnsense). Ableger mit
-  `apt-get` wie Raspberry Pi OS funktionieren ebenfalls. Server ohne `apt-get`
-  lassen sich nicht hinzufügen; verliert ein Server es später (z. B. mit einer
-  anderen Distribution neu installiert), schlagen seine Prüfungen fehl und unter
-  Einstellungen > Reparaturen erscheint ein Hinweis.
+- Eines dieser Systeme; siehe auch [Windows Server](#windows-server) und
+  [OPNsense](#opnsense):
+  - Debian, Ubuntu, Proxmox VE und Ableger mit `apt-get` wie Raspberry Pi OS
+  - Fedora, RHEL ab Version 8 und Ableger mit `dnf` wie Rocky Linux und AlmaLinux
+  - Alpine Linux
+- Andere Server lassen sich nicht hinzufügen, z. B. Arch Linux oder openSUSE. Wird
+  ein Server später mit einem solchen System neu installiert, schlagen seine
+  Prüfungen fehl und unter Einstellungen > Reparaturen erscheint ein Hinweis.
 - Erreichbarer SSH-Server
 - `sudo` installiert, sofern `use_sudo` aktiv ist
 - Optional für Docker-Container-Updates: Docker installiert und per SSH
@@ -702,10 +765,8 @@ in der Gruppe `docker`. Beides kommt vollem Root-Zugriff gleich.
 
 Die Integration verbindet sich bei jeder Prüfung bzw. jedem Update kurzzeitig
 per SSH ([asyncssh](https://asyncssh.readthedocs.io/)) mit dem Zielserver,
-es wird keine dauerhafte Verbindung gehalten. Da Debian, Ubuntu und
-Proxmox VE alle auf `apt` basieren, kommt derselbe Befehlssatz
-(`apt list --upgradable`, `apt-get dist-upgrade`, `/var/run/reboot-required`)
-für alle drei Systeme zum Einsatz.
+es wird keine dauerhafte Verbindung gehalten. Sie erkennt dabei jedes Mal die
+Paketverwaltung des Servers und nutzt die passenden Befehle.
 
 Updates laufen auf dem Server als eigene systemd-Unit
 `server-updater-upgrade.service` und damit unabhängig von der SSH-Verbindung.
@@ -713,14 +774,18 @@ Bricht diese ab oder startet Home Assistant neu, läuft das Update zu Ende; die
 Integration verbindet sich wieder und meldet das Ergebnis. Bei „Updaten und
 neustarten“ wird auch der Neustart nachgeholt, sofern das Update vor höchstens
 zwei Stunden gestartet wurde. Eine unterbrochene Wartungsaktion wird dagegen
-nicht fortgesetzt. Ohne systemd oder ohne das nötige sudo-Recht läuft das Update
-wie bis 0.10 in der SSH-Sitzung.
+nicht fortgesetzt. Ohne das nötige sudo-Recht oder ohne laufendes systemd läuft
+das Update wie bis 0.10 in der SSH-Sitzung. Alpine hat kein systemd; dort läuft das
+Update als Hintergrundprozess, mit der Ausgabe in `~/.server-updater-upgrade` des
+angemeldeten Benutzers.
 
 ## Troubleshooting
 
 **Sensor „Neu zu startende Dienste“ / Button „Dienste neu starten“ fehlt**
 - Erscheint nur, wenn `/usr/sbin/needrestart` auf dem Server vorhanden ist:
-  `apt install needrestart`, danach erscheint beides bei der nächsten Abfrage
+  `apt install needrestart`, danach erscheint beides bei der nächsten Abfrage.
+  Für Fedora und RHEL siehe [Fedora, RHEL und Alpine](#fedora-rhel-und-alpine);
+  unter Alpine gibt es beides nicht
 
 **„Autostart-Gäste gestoppt“ ist `unknown`**
 - `pvesh` konnte nicht gelesen werden – meist fehlt das Sudo-Recht für
@@ -750,8 +815,8 @@ wie bis 0.10 in der SSH-Sitzung.
 
 **„Das Upgrade wurde unterbrochen“**
 - Der Server wurde neu gestartet oder das Update dort beendet, bevor es fertig
-  war. Auf dem Server `sudo dpkg --configure -a` ausführen, danach das Update
-  erneut starten
+  war. Auf dem Server den Befehl aus der Meldung ausführen (unter Debian `sudo dpkg
+  --configure -a`), danach das Update erneut starten
 - Die Ausgabe des letzten Updates zeigt
   `journalctl --unit=server-updater-upgrade.service`
 
@@ -842,7 +907,7 @@ Schlüsseldateien und mehrere Korrekturen.
 Dieses Projekt steht unter der [MIT-Lizenz](LICENSE). Es wurde mit
 Unterstützung eines KI-Assistenten (Claude Code) entwickelt, ist ein
 unabhängiges Community-Projekt ohne Zugehörigkeit zu Home Assistant,
-Debian, Ubuntu, Proxmox, OPNsense oder Microsoft, und übernimmt keine Gewährleistung für
+den unterstützten Distributionen, OPNsense oder Microsoft, und übernimmt keine Gewährleistung für
 Aktionen auf deinen Servern. Details, Lizenzen der Abhängigkeiten
 (u. a. [asyncssh](https://github.com/ronf/asyncssh) und
 [pypsrp](https://github.com/jborean93/pypsrp)) und der vollständige

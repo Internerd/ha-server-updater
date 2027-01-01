@@ -23,7 +23,7 @@ CONF_SCAN_INTERVAL_MINUTES = "scan_interval_minutes"
 CONF_NOTIFY_ON_FAILURE = "notify_on_failure"
 # The server's pinned SSH host key (OpenSSH public key format).
 CONF_HOST_KEY = "host_key"
-# Kind of system; entries without it are apt-based Linux servers.
+# Kind of system; entries without it are Linux servers.
 CONF_SYSTEM = "system"
 SYSTEM_OPNSENSE = "opnsense"
 SYSTEM_WINDOWS = "windows"
@@ -50,6 +50,8 @@ COMMAND_TIMEOUT = 60
 UPDATE_TIMEOUT = 1800
 # Upgrades run as this transient systemd unit, independent of the SSH session.
 UPGRADE_UNIT = "server-updater-upgrade.service"
+# The same for distributions without systemd, expanded by the server's shell.
+DETACHED_UPGRADE_DIR = "$HOME/.server-updater-upgrade"
 UPGRADE_POLL_INTERVAL = 5
 # Keep trying to reach the server again for this long during an upgrade.
 UPGRADE_RECONNECT_TIMEOUT = 900
@@ -68,6 +70,8 @@ REBOOT_WATCH_TIMEOUT = 900
 WINDOWS_REBOOT_WATCH_TIMEOUT = 3600
 CONTAINER_RESTART_TIMEOUT = 180
 NEEDRESTART_TIMEOUT = 120
+# Includes loading the package lists, which are large on Fedora.
+DNF_CHECK_TIMEOUT = 300
 SERVICE_RESTART_TIMEOUT = 300
 # Wait before retrying a dist-upgrade whose package downloads failed, giving
 # a mirror that is mid-sync a moment to catch up.
@@ -92,7 +96,7 @@ ATTR_MAJOR_UPGRADE = "major_upgrade"
 # its outcome, so automations can e.g. forward failures to a phone.
 EVENT_SERVER_UPDATER = f"{DOMAIN}_event"
 
-# Services needrestart may list but that must not be restarted automatically:
+# Outdated services that are listed but that must not be restarted automatically:
 # restarting them would end sessions (dbus, logind, getty, user@), stop all
 # containers (docker, containerd) or touch the guests' lifecycle on Proxmox VE.
 SERVICE_RESTART_EXCLUDE_PATTERNS = (
