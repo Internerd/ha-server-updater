@@ -246,7 +246,9 @@ Alles funktioniert wie unter Debian, mit diesen Unterschieden:
   erkennen, welche Dienste neu zu starten sind und ob außer dem Kernel weitere
   Updates einen Neustart erfordern. Falls es fehlt:
   - Fedora: `dnf install dnf5-plugins`
-  - RHEL, Rocky Linux, AlmaLinux: `dnf install dnf-plugins-core`
+  - RHEL, Rocky Linux, AlmaLinux: `dnf install dnf-plugins-core`. Diese Version
+    findet auf Btrfs, ZFS und Container-Overlays grundsätzlich keine Dienste, z. B.
+    in einem LXC-Container auf ZFS; nötige Neustarts erkennt sie auch dort
 - **Alpine**: als `root` anmelden oder `sudo` installieren (`doas` wird nicht
   unterstützt). Im Diskless-Modus gehen Updates beim nächsten Neustart verloren,
   wenn man sie nicht selbst sichert (`lbu commit`).

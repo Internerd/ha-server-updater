@@ -48,6 +48,7 @@ RUN dnf -y -q install --disablerepo='*updates*' openssh-server sudo systemd dbus
 # The current systemd doesn't run with the OpenSSL of older images.
 RUN dnf -y -q upgrade --disablerepo='*updates*' openssl-libs >/dev/null
 RUN systemctl enable sshd && useradd -m -s /bin/bash ha_updater
+RUN systemctl enable dbus-broker || true
 CMD ["/sbin/init"]
 """
 APK = """
@@ -93,7 +94,6 @@ class E2E:
         self.pending: list[bool] = []
         self.host_key: str | None = None
         self.port = 0
-        self.host_uptime = 0.0
 
     def connect(self, username: str = USER, **kwargs) -> ServerConnection:
         return ServerConnection(
@@ -113,13 +113,16 @@ class E2E:
         )
         with tempfile.TemporaryDirectory() as context:
             docker("build", "-t", NAME, "-f", "-", context, input=f"FROM {self.image}{dockerfile}")
-        docker("rm", "-f", NAME, check=False)
+        docker("rm", "-f", "-v", NAME, check=False)
         options = (
             ["--init"] if self.family == "apk"
             else ["--privileged", "--cgroupns=private", "--tmpfs", "/run", "--tmpfs", "/tmp"]
         )
+        if self.family == "dnf":
+            # DNF 4's needs-restarting only looks at files on block devices, not
+            # at ones in a container's overlay.
+            options += ["-v", "/usr/lib64"]
         docker("run", "-d", "--name", NAME, "-p", "127.0.0.1::22", *options, NAME)
-        self.host_uptime = float(Path("/proc/uptime").read_text().split()[0])
         self._read_port()
         home = f"/home/{USER}"
         put(f"{home}/.ssh/authorized_keys", self.key.export_public_key().decode())
@@ -128,30 +131,6 @@ class E2E:
         sh("visudo -c")
         # Alpine's usual login, without sudo.
         sh(f"mkdir -p /root/.ssh && cp {home}/.ssh/authorized_keys /root/.ssh/ && chown -R root /root/.ssh")
-
-    def install_library_later(self) -> None:
-        """Reinstall glibc in a way that needs-restarting notices.
-
-        It takes the processes of a container for younger than they are, by the
-        uptime of the host. So the time of the installation has to be shifted, too.
-        """
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory, "time.c")
-            source.write_text(
-                "long time(long *t) {\n"
-                "  long r;\n"
-                '  __asm__ volatile("syscall" : "=a"(r) : "0"(201L), "D"(0L) : "rcx", "r11", "memory");\n'
-                f"  r += {int(self.host_uptime) + 1};\n"
-                "  if (t) *t = r;\n"
-                "  return r;\n}\n"
-            )
-            library = Path(directory, "time.so")
-            subprocess.run(
-                ["gcc", "-shared", "-fPIC", "-nostdlib", "-ffreestanding", "-o", library, source],
-                check=True,
-            )
-            docker("cp", str(library), f"{NAME}:/usr/lib64/time.so")
-        sh("LD_PRELOAD=/usr/lib64/time.so dnf -y -q reinstall glibc")
 
     def _read_port(self) -> None:
         self.port = int(docker("port", NAME, "22").splitlines()[0].rsplit(":", 1)[1])
@@ -248,7 +227,7 @@ class E2E:
             await conn.async_apply_updates()
 
         if self.family == "dnf":
-            self.install_library_later()
+            sh("dnf -y -q reinstall glibc")
             print(sh("dnf -q needs-restarting -s; echo rc=$?; dnf -q needs-restarting -r; echo rc=$?"))
             after = await self.check()
             assert "sshd.service" in after.services_to_restart
@@ -335,7 +314,7 @@ async def main() -> None:
             "echo DIAG; dnf -q needs-restarting; rpm -q --qf '%{INSTALLTIME} %{NAME}\n' glibc; date +%s;"
             "cat /proc/uptime; stat -c %Y /proc/1; cut -d' ' -f22 /proc/$(pgrep -o sshd)/stat;"
             "grep libc /proc/$(pgrep -o sshd)/smaps; ps -ef | head -40;"
-            "cat $(rpm -ql python3-dnf-plugins-core | grep needs_restarting.py$); echo ENDDIAG",
+            "echo ENDDIAG",
             "cat /etc/os-release | head -3",
             "journalctl --no-pager --lines=60 2>/dev/null",
             f"ls -la /home/{USER}/.server-updater-upgrade; cat /home/{USER}/.server-updater-upgrade/*",

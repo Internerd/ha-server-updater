@@ -240,7 +240,9 @@ Everything works as on Debian, with these differences:
   which services to restart, and whether updates other than the kernel require a
   reboot. If it's missing:
   - Fedora: `dnf install dnf5-plugins`
-  - RHEL, Rocky Linux, AlmaLinux: `dnf install dnf-plugins-core`
+  - RHEL, Rocky Linux, AlmaLinux: `dnf install dnf-plugins-core`. That version
+    never finds any services on Btrfs, ZFS and container overlays, e.g. in an LXC
+    container on ZFS; detecting required reboots works there, too
 - **Alpine**: log in as `root`, or install `sudo` (`doas` isn't supported). In
   diskless mode, updates are lost at the next reboot unless you save them
   yourself (`lbu commit`).
