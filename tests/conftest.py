@@ -103,14 +103,14 @@ def patch_ssh(servers, registry):
         yield
 
 
-async def setup_server(hass, servers, host="srv", fake=None, title=None, options=None):
+async def setup_server(hass, servers, host="srv", fake=None, title=None, options=None, **data):
     """Add a simulated server and set up its config entry."""
     fake = fake or FakeServer()
     servers[host] = fake
     entry = MockConfigEntry(
         domain=DOMAIN,
         title=title or host,
-        data={"host": host, "port": 22, "username": "ha", "use_sudo": True},
+        data={"host": host, "port": 22, "username": "ha", "use_sudo": True, **data},
         options=options or {},
         unique_id=f"{host}:22:ha",
     )

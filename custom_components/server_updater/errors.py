@@ -42,5 +42,9 @@ class ServerCommandError(ServerUpdaterError):
     """Raised when a remote command fails."""
 
 
+class ServerUpgradeRunningError(ServerCommandError):
+    """Raised by a check that would have to wait for a running upgrade."""
+
+
 class ServerUnsupportedError(ServerUpdaterError):
     """Raised when the server has no supported package manager, e.g. Arch Linux."""

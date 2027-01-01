@@ -42,6 +42,7 @@ from .errors import (
     ServerHostKeyError,
     ServerUnsupportedError,
     ServerUpdaterError,
+    ServerUpgradeRunningError,
 )
 from .package_managers import (
     DETECT_COMMAND,
@@ -508,6 +509,11 @@ class ServerConnection:
         """Check for available package updates and whether a reboot is required."""
         os_release = await self._get_os_release()
         manager = await self._async_get_package_manager(os_release)
+        if (
+            manager.blocks_during_upgrade
+            and await self._async_upgrade_state(manager) == _UNIT_RUNNING
+        ):
+            raise ServerUpgradeRunningError("upgrade_running", host=self._host)
         os_version = await self._get_os_version(os_release)
         packages = await manager.async_pending(self._refresh_apt_cache)
         reboot_required, reboot_packages = await manager.async_reboot_required()

@@ -345,6 +345,9 @@
     "upgrade_already_running": {
       "message": "Auf {host} läuft bereits ein Upgrade, das nicht von hier gestartet wurde. Bitte später erneut versuchen."
     },
+    "upgrade_running": {
+      "message": "Auf {host} läuft gerade ein Upgrade; geprüft werden kann erst wieder, wenn es fertig ist."
+    },
     "upgrade_interrupted": {
       "message": "Das Upgrade auf {host} wurde unterbrochen, bevor es fertig war, z. B. durch einen Neustart des Servers. Bitte auf dem Server `sudo {command}` ausführen und das Update danach erneut starten."
     },

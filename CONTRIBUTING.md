@@ -33,6 +33,10 @@ python3 -m venv .venv
 .venv/bin/pytest
 ```
 
+`tests/linux_e2e.py` updates real systems in containers, over SSH and with the
+README's sudoers rules. GitHub runs it for several distributions; locally, it needs
+Docker, e.g. `.venv/bin/python -m tests.linux_e2e alpine:3.23.0`.
+
 For Windows Server, `tests/test_windows.py` simulates the answers to the PowerShell
 scripts. `tests/windows_e2e.py` runs the scripts themselves on GitHub's Windows
 runners.

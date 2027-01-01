@@ -6,6 +6,20 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Fedora, RHEL 8 or later, Rocky Linux and AlmaLinux** (`dnf`) and **Alpine
+  Linux** (`apk`): updates, reboots and everything else as on Debian. The README
+  lists the differences and the sudoers rules under "Fedora, RHEL and Alpine".
+  Image-based variants (CoreOS, Silverblue, bootc) and upgrades to the next release
+  aren't supported.
+
+### Changed
+
+- The notice after an interrupted update names the command for the server's package
+  manager.
+- Messages about servers that can't be supported say which systems are.
+
 ## [0.12.1] - 2027-01-01
 
 All changes in this version come from Graham Crockford

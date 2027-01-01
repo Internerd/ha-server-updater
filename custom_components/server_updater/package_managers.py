@@ -66,6 +66,8 @@ class PackageManager(ABC):
     upgrade_unit: str | None = None
     # Whether nothing is installed if a download fails.
     downloads_first = True
+    # Whether checks wait for a running upgrade instead of answering.
+    blocks_during_upgrade = False
     # Lists the installed kernels, each path ending in its release.
     kernels = "ls -1 /boot/vmlinuz-* 2>/dev/null"
     kernel_path_prefix = "/boot/vmlinuz-"
@@ -167,6 +169,8 @@ class Dnf(PackageManager):
     upgrade = "dnf -y --refresh upgrade"
     upgrade_label = "dnf upgrade"
     repair = "dnf check"
+    # Only DNF 5.
+    blocks_during_upgrade = True
     upgrade_unit = f"{_UNIT_PREFIX}--setenv=LC_ALL=C.UTF-8 /usr/bin/dnf -y --refresh upgrade"
 
     async def async_pending(self, refresh: bool) -> list[UpgradablePackage]:

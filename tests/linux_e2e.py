@@ -23,6 +23,7 @@ from custom_components.server_updater.errors import (
     ServerCommandError,
     ServerConnectionError,
     ServerUpdaterError,
+    ServerUpgradeRunningError,
 )
 from custom_components.server_updater.ssh_client import ServerConnection
 
@@ -35,12 +36,14 @@ APT = """
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     openssh-server sudo systemd systemd-sysv dbus needrestart >/dev/null
+# Otherwise every "apt-get update" deletes the packages an upgrade just downloaded.
+RUN rm -f /etc/apt/apt.conf.d/docker-clean
 RUN useradd -m -s /bin/bash ha_updater
 CMD ["/sbin/init"]
 """
 # Fedora's sshd and sudo come from the release itself, without updates.
 DNF = """
-RUN dnf -y -q install --disablerepo='*updates*' openssh-server sudo systemd passwd \
+RUN dnf -y -q install --disablerepo='*updates*' openssh-server sudo systemd \
     procps-ng shadow-utils {plugins} >/dev/null
 RUN systemctl enable sshd && useradd -m -s /bin/bash ha_updater
 CMD ["/sbin/init"]
@@ -107,7 +110,7 @@ class E2E:
             "{plugins}", "dnf5-plugins" if "fedora" in self.image else "dnf-plugins-core"
         )
         with tempfile.TemporaryDirectory() as context:
-            docker("build", "-q", "-t", NAME, "-f", "-", context, input=f"FROM {self.image}{dockerfile}")
+            docker("build", "-t", NAME, "-f", "-", context, input=f"FROM {self.image}{dockerfile}")
         docker("rm", "-f", NAME, check=False)
         options = (
             ["--init"] if self.family == "apk"
@@ -189,14 +192,19 @@ class E2E:
             state = await conn._async_upgrade_state(manager)
             print("   state after reconnecting:", state)
             assert state == "running", "The upgrade doesn't run independently"
-            # Home Assistant checks the server before it follows the upgrade.
-            await self.check()
             try:
                 await conn.async_apply_updates()
             except ServerCommandError as err:
                 assert err.translation_key == "upgrade_already_running"
             else:
                 raise AssertionError("Started a second upgrade")
+            # Home Assistant checks the server before it follows the upgrade.
+            start = time.time()
+            try:
+                await self.check()
+            except ServerUpgradeRunningError:
+                assert self.family == "dnf"
+            assert time.time() - start < 20
             await conn.async_finish_upgrade()
             assert self.pending == [True, False]
             assert await conn._async_upgrade_state(manager) == "none"

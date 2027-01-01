@@ -29,16 +29,19 @@ body:
         - Debian
         - Ubuntu
         - Proxmox VE
+        - Fedora
+        - RHEL, Rocky Linux, AlmaLinux
+        - Alpine Linux
         - Windows Server
         - OPNsense
-        - Other (apt-based)
+        - Other
     validations:
       required: true
   - type: input
     id: os-version
     attributes:
       label: Version of the operating system
-      placeholder: "Debian 13, Windows Server 2022, ..."
+      placeholder: "Debian 13, Fedora 44, Windows Server 2022, ..."
     validations:
       required: false
   - type: textarea
