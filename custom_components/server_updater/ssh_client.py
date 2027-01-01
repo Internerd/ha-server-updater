@@ -22,6 +22,9 @@ from homeassistant.util import dt as dt_util
 from .const import (
     APT_FETCH_RETRY_DELAY,
     COMMAND_TIMEOUT,
+    COMPOSE_CONFIG_FILES_LABEL,
+    COMPOSE_LABEL_PREFIX,
+    COMPOSE_WORKING_DIR_LABEL,
     CONNECT_TIMEOUT,
     CONTAINER_RESTART_TIMEOUT,
     DOMAIN,
@@ -104,6 +107,10 @@ class ServerHostKeyError(ServerConnectionError):
 
 class ServerCommandError(ServerUpdaterError):
     """Raised when a remote command fails."""
+
+
+class ServerUnsupportedError(ServerUpdaterError):
+    """Raised when the server has no apt-get, e.g. Fedora, Arch Linux or Alpine."""
 
 
 def build_command(
@@ -209,7 +216,8 @@ class UpdateCheckResult:
     # None if needrestart isn't installed.
     services_to_restart: list[str] | None = None
     # Proxmox VE only: guests with "start at boot" that aren't running. None
-    # if not a Proxmox VE host or the guest list couldn't be read.
+    # if not a Proxmox VE host, the guest list couldn't be read, or the check
+    # was left out (the check during Home Assistant's start).
     autostart_guests_stopped: list[ProxmoxGuest] | None = None
     # OPNsense, Proxmox VE and Windows: os_version after the pending updates; None
     # if only other packages are updated.
@@ -260,7 +268,8 @@ class DockerContainerInfo:
     """A running Docker container and its image's known provenance.
 
     `labels` holds the image's labels merged with the container's own
-    labels (the latter win on conflicts).
+    labels (the latter win on conflicts). com.docker.compose.* labels come
+    from the container only, and only those Compose set itself.
     """
 
     id: str
@@ -286,6 +295,7 @@ class ServerConnection:
         use_sudo: bool = True,
         sudo_password: str | None = None,
         refresh_apt_cache: bool = True,
+        check_guests: bool = True,
         host_key: str | None = None,
         on_host_key_learned: Callable[[str], None] | None = None,
         private_key_file: str | None = None,
@@ -301,6 +311,9 @@ class ServerConnection:
         private_key_file is read on every connect and takes precedence over
         private_key. on_upgrade_pending is called with True right before
         packages are upgraded and with False once the outcome is known.
+        check_guests False leaves out the Proxmox VE check for stopped
+        autostart guests, which takes a pvesh call per guest list and per
+        stopped guest, about 2 seconds each.
         """
         self._host = host
         self._port = port
@@ -312,6 +325,7 @@ class ServerConnection:
         self._use_sudo = use_sudo
         self._sudo_password = sudo_password
         self._refresh_apt_cache = refresh_apt_cache
+        self._check_guests = check_guests
         self._host_key = host_key
         self._on_host_key_learned = on_host_key_learned
         self._on_upgrade_pending = on_upgrade_pending
@@ -454,7 +468,9 @@ class ServerConnection:
 
     async def async_test_connection(self) -> str:
         """Connect and return the remote OS pretty name, validating sudo if configured."""
-        os_name = await self._get_os_name()
+        os_release = await self._get_os_release()
+        await self._async_require_apt(os_release)
+        os_name = os_release.get("PRETTY_NAME")
 
         if self._use_sudo:
             # apt-get rather than e.g. "true", which narrow sudoers rules don't allow.
@@ -472,6 +488,20 @@ class ServerConnection:
 
     async def _get_os_name(self) -> str | None:
         return (await self._get_os_release()).get("PRETTY_NAME")
+
+    async def _async_require_apt(self, os_release: dict[str, str]) -> None:
+        """Refuse servers without apt-get, whose updates this can't see.
+
+        Checks for the command instead of the distribution's name, so that
+        derivatives such as Raspberry Pi OS, Linux Mint or Armbian work.
+        """
+        result = await self._run("command -v apt-get >/dev/null && echo yes || echo no")
+        if str(result.stdout or "").strip() != "yes":
+            raise ServerUnsupportedError(
+                "unsupported_system",
+                host=self._host,
+                system=os_release.get("PRETTY_NAME") or os_release.get("ID") or "?",
+            )
 
     async def _get_os_version(self, os_release: dict[str, str]) -> str | None:
         """Return a human-readable, point-release-precise OS version.
@@ -511,6 +541,14 @@ class ServerConnection:
                 )
 
         list_result = await self._run("apt list --upgradable")
+        if list_result.exit_status != 0:
+            # Without this, a server without apt would always seem up to date.
+            await self._async_require_apt(os_release)
+            raise ServerCommandError(
+                "command_failed",
+                command="apt list --upgradable",
+                error=str(list_result.stderr or "").strip() or f"exit {list_result.exit_status}",
+            )
         packages = _parse_upgradable(str(list_result.stdout or ""))
 
         reboot_result = await self._run(
@@ -534,7 +572,7 @@ class ServerConnection:
         services = await self._get_services_to_restart()
         guests = (
             await self._get_autostart_guests_stopped()
-            if os_version and os_version.startswith("Proxmox VE")
+            if self._check_guests and os_version and os_version.startswith("Proxmox VE")
             else None
         )
 
@@ -912,13 +950,49 @@ class ServerConnection:
                 image_cache[image_ref] = await self._async_inspect_docker_image(image_ref)
             info = image_cache.get(image_ref, {})
             # Docker Compose sets its com.docker.compose.* labels on the
-            # container, not on the image, while OCI labels such as
+            # container, while OCI labels such as
             # org.opencontainers.image.source live on the image. Merge both,
-            # with container labels taking precedence.
+            # with container labels taking precedence. Docker copies an
+            # image's labels into the container's own when it creates it, so
+            # container labels include inherited image labels.
+            container_labels = (entry.get("Config") or {}).get("Labels") or {}
+            # Compose labels choose the compose files run with sudo, so an
+            # image's author must not set them. Compose writes its own values,
+            # which replace inherited ones; a Compose label still equal to the
+            # creating image's label was inherited and is dropped. The image is
+            # looked up by ID: the tag in Config.Image may now name a newer
+            # image. If it can't be read, every Compose label is dropped.
+            # "docker compose build" labels images with the project and service
+            # too, so those may be equal although Compose set them. It never
+            # puts the paths there: if they are the container's own, it was
+            # started by Compose and keeps all of its labels.
+            image_id = entry.get("Image") or ""
+            if image_id and image_id not in image_cache:
+                # Usually the tag still names the creating image: reuse it.
+                image_cache[image_id] = (
+                    info
+                    if info.get("id") == image_id
+                    else await self._async_inspect_docker_image(image_id)
+                )
+            creating_image = image_cache.get(image_id) or {}
+            creating_labels = creating_image.get("labels") or {}
+            started_by_compose = bool(creating_image) and all(
+                container_labels.get(key) and container_labels[key] != creating_labels.get(key)
+                for key in (COMPOSE_CONFIG_FILES_LABEL, COMPOSE_WORKING_DIR_LABEL)
+            )
             labels = {
-                **info.get("labels", {}),
-                **((entry.get("Config") or {}).get("Labels") or {}),
+                key: value
+                for key, value in info.get("labels", {}).items()
+                if not key.startswith(COMPOSE_LABEL_PREFIX)
             }
+            for key, value in container_labels.items():
+                if (
+                    key.startswith(COMPOSE_LABEL_PREFIX)
+                    and not started_by_compose
+                    and (not creating_image or creating_labels.get(key) == value)
+                ):
+                    continue
+                labels[key] = value
             containers.append(
                 DockerContainerInfo(
                     id=(entry.get("Id") or "")[:12],
@@ -953,7 +1027,11 @@ class ServerConnection:
             if repo_digests and "@" in repo_digests[0]
             else None
         )
-        return {"digest": digest, "labels": (image.get("Config") or {}).get("Labels") or {}}
+        return {
+            "id": image.get("Id"),
+            "digest": digest,
+            "labels": (image.get("Config") or {}).get("Labels") or {},
+        }
 
     async def async_check_paths_exist(self, paths: list[str]) -> bool:
         """Check whether all given absolute paths exist on the server."""
